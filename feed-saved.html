@@ -1,0 +1,1167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta http-equiv="Content-Language" content="zh-CN">
+<title>每日情报 · 我的赞藏</title>
+<style>
+:root {
+  --bg: #0f1115;
+  --panel: #161a22;
+  --panel-2: #1c222d;
+  --panel-3: #222938;
+  --border: #262d3a;
+  --text: #e6e8ec;
+  --text-dim: #9aa3b2;
+  --accent: #d4af37;
+  --accent-soft: rgba(212, 175, 55, .15);
+  --like: #ff9c95;
+  --like-soft: rgba(235, 94, 85, .16);
+  --like-border: rgba(235, 94, 85, .58);
+  --must: #e34c4c;
+  --good: #3ea968;
+  --link: #7cb6ff;
+  --shadow: 0 4px 16px rgba(0, 0, 0, .35);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  line-height: 1.55;
+}
+body {
+  overflow-x: hidden;
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(15, 17, 21, .9);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border);
+  padding: max(10px, env(safe-area-inset-top)) 16px 10px;
+}
+.topbar-in {
+  max-width: 960px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.top-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.back-btn:hover { border-color: var(--accent); color: #f4d36e; }
+.brand {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: .3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brand span { color: var(--accent); }
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.icon-btn {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.icon-btn:hover { border-color: #465268; color: var(--text); }
+.icon-btn:active { opacity: .75; }
+
+main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 14px 16px 24px;
+}
+
+.panel-head {
+  background: linear-gradient(180deg, #1a2030, #12161f);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 12px;
+}
+
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.tab-btn {
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all .14s ease;
+}
+.tab-btn .cnt {
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text-dim);
+}
+.tab-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #18140d;
+}
+.tab-btn.active .cnt {
+  background: rgba(0, 0, 0, .18);
+  color: #18140d;
+}
+
+.search-wrap {
+  position: relative;
+}
+.search-wrap input {
+  width: 100%;
+  height: 42px;
+  padding: 0 38px 0 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 14px;
+  outline: none;
+}
+.search-wrap input:focus { border-color: var(--accent); }
+.search-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 18px;
+  cursor: pointer;
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+.search-clear.show { display: inline-flex; }
+
+.filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (min-width: 640px) {
+  .filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.filters select {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+.filters select:focus { border-color: var(--accent); }
+
+.meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+  margin: 2px 2px 12px;
+}
+.meta-bar b { color: var(--text); }
+.reset-link {
+  border: 0;
+  background: none;
+  color: var(--link);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.list {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 14px;
+  box-shadow: var(--shadow);
+}
+.card.must {
+  border-color: rgba(227, 76, 76, .65);
+  box-shadow: 0 0 0 1px rgba(227, 76, 76, .2), var(--shadow);
+}
+.card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 9px;
+}
+.badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+}
+.badge.score { font-weight: 700; color: #1a1410; background: var(--accent); border-color: var(--accent); }
+.badge.score.good { background: var(--good); border-color: var(--good); color: #fff; }
+.badge.mr { background: var(--must); border-color: var(--must); color: #fff; font-weight: 700; }
+.badge.src { background: #23314a; border-color: #2c3e60; color: #aac4ff; }
+.badge.date { background: rgba(212, 175, 55, .1); border-color: rgba(212, 175, 55, .35); color: #ebd28a; }
+.author { font-weight: 600; font-size: 14px; color: var(--text); margin-right: auto; }
+.act-time { font-size: 11px; color: var(--text-dim); }
+
+.card-text {
+  font-size: 14.5px;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.more-btn {
+  margin-top: 6px;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font-size: 12.5px;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.why {
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: #f2cf8a;
+}
+.reason {
+  margin-top: 9px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  background: var(--panel-2);
+  border-left: 3px solid var(--accent);
+  padding: 8px 10px;
+  border-radius: 0 7px 7px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+details.deep {
+  margin-top: 8px;
+}
+details.deep summary {
+  cursor: pointer;
+  color: var(--link);
+  font-size: 12px;
+  user-select: none;
+  padding: 3px 0;
+}
+.deep-box {
+  margin-top: 6px;
+  display: grid;
+  gap: 6px;
+}
+.bt, .gap, .act {
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: 7px 10px;
+  border-radius: 0 7px 7px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.bt { background: #2b2415; border-left: 3px solid #d4af37; color: #f5e6c8; }
+.gap { background: #161f2e; border-left: 3px solid #6ea8ff; color: #dfe6f0; }
+.act { background: #14261c; border-left: 3px solid #3ea968; color: #cfeee0; }
+.tag-lb { font-weight: 700; font-size: 11px; margin-right: 6px; }
+.bt .tag-lb { color: #d4af37; }
+.gap .tag-lb { color: #8fbaff; }
+.act .tag-lb { color: #7fd8a5; }
+
+.note-box {
+  margin-top: 9px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: rgba(212, 175, 55, .1);
+  border: 1px dashed rgba(212, 175, 55, .38);
+  color: #f3dfa6;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.note-editor {
+  margin-top: 9px;
+  padding: 10px;
+  border-radius: 10px;
+  background: #11151d;
+  border: 1px solid rgba(212, 175, 55, .45);
+  display: grid;
+  gap: 8px;
+}
+.note-editor textarea {
+  width: 100%;
+  min-height: 62px;
+  resize: vertical;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+}
+.note-editor textarea:focus { border-color: var(--accent); }
+.note-editor-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.card-foot {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, .07);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.foot-left, .foot-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.pill-btn, .pill-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text-dim);
+  font-size: 12.5px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: all .14s ease;
+}
+.pill-btn:hover, .pill-link:hover { border-color: #4a5770; color: var(--text); }
+.pill-btn.on-like { background: var(--like-soft); border-color: var(--like-border); color: var(--like); font-weight: 600; }
+.pill-btn.on-save { background: var(--accent-soft); border-color: rgba(212, 175, 55, .75); color: #f4d36e; font-weight: 600; }
+.pill-btn.primary { background: var(--accent); border-color: var(--accent); color: #18140d; font-weight: 600; }
+.pill-link.accent { color: #ebd28a; border-color: rgba(212, 175, 55, .38); }
+.pill-link.ext { color: var(--link); }
+
+.empty-box, .bind-box {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 28px 18px;
+  text-align: center;
+  color: var(--text-dim);
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+}
+.empty-box h2, .bind-box h2 {
+  font-size: 16px;
+  color: var(--text);
+}
+.empty-box p, .bind-box p {
+  font-size: 13.5px;
+  max-width: 480px;
+}
+.bind-form {
+  width: 100%;
+  max-width: 520px;
+  display: grid;
+  gap: 10px;
+}
+.bind-form input {
+  width: 100%;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 14px;
+  outline: none;
+}
+.bind-form input:focus { border-color: var(--accent); }
+.bind-err { color: #ff9c95; font-size: 12.5px; min-height: 18px; }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(22px, env(safe-area-inset-bottom));
+  transform: translate(-50%, 10px);
+  z-index: 90;
+  opacity: 0;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 15px;
+  border-radius: 999px;
+  background: rgba(22, 27, 37, .96);
+  border: 1px solid rgba(212, 175, 55, .5);
+  color: #f3efe4;
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+  transition: opacity .18s ease, transform .18s ease;
+  max-width: 92vw;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.toast button {
+  border: 0;
+  background: rgba(212, 175, 55, .2);
+  color: #f4d36e;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .search-wrap input, .filters select, .note-editor textarea, .bind-form input { font-size: 16px; }
+  .brand { font-size: 15px; }
+  .tab-btn { font-size: 13px; padding: 8px 6px; }
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="top-left">
+      <a class="back-btn" id="backLink" href="#" style="display:none">← 情报流</a>
+      <div class="brand"><span>⭐</span> 每日情报 · 我的赞藏</div>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" id="refreshBtn" type="button">刷新</button>
+      <button class="icon-btn" id="exportBtn" type="button">导出</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="panel-head" id="controlsPanel" style="display:none">
+    <div class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="all" type="button">全部 <span class="cnt" id="cntAll">0</span></button>
+      <button class="tab-btn" data-tab="saved" type="button">⭐ 收藏 <span class="cnt" id="cntSaved">0</span></button>
+      <button class="tab-btn" data-tab="liked" type="button">👍 点赞 <span class="cnt" id="cntLiked">0</span></button>
+    </div>
+    <div class="search-wrap">
+      <input id="searchInput" type="search" placeholder="搜正文、作者、AI评语、备注、分类、日期…" aria-label="搜索赞藏">
+      <button class="search-clear" id="searchClear" type="button" aria-label="清空搜索">×</button>
+    </div>
+    <div class="filters">
+      <select id="srcSel" aria-label="来源筛选">
+        <option value="all">全部来源</option>
+        <option value="twitter">推特</option>
+        <option value="weibo">微博</option>
+      </select>
+      <select id="catSel" aria-label="分类筛选">
+        <option value="all">全部分类</option>
+      </select>
+      <select id="dateSel" aria-label="日期筛选">
+        <option value="all">全部日期</option>
+      </select>
+      <select id="sortSel" aria-label="排序方式">
+        <option value="updated">按最近操作</option>
+        <option value="feed_date">按日报日期</option>
+        <option value="score">按评分从高到低</option>
+      </select>
+    </div>
+  </section>
+
+  <div class="meta-bar" id="metaBar" style="display:none">
+    <span id="metaText"></span>
+    <button class="reset-link" id="resetFiltersBtn" type="button" style="display:none">清空筛选</button>
+  </div>
+
+  <section id="content" class="list" aria-label="赞藏列表"></section>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite">
+  <span id="toastMsg"></span>
+  <button id="toastUndo" type="button" style="display:none">撤销</button>
+</div>
+
+<script>
+(function () {
+  var API = 'https://v609a76lof.sealoshzh.site/feed_reactions';
+  var FEED_RE = /^daily-feed-insights-[A-Za-z0-9_-]{12,64}$/;
+  var FEED_KEY = 'df_saved_feed_id';
+
+  var state = {
+    feedId: '',
+    tab: 'all',
+    q: '',
+    src: 'all',
+    cat: 'all',
+    date: 'all',
+    sort: 'updated',
+    items: [],
+    counts: { total: 0, saved: 0, liked: 0 },
+    expanded: {},
+    editing: {},
+    loading: false,
+    error: ''
+  };
+
+  var undoPayload = null;
+  var toastTimer = null;
+
+  var $back = document.getElementById('backLink');
+  var $controls = document.getElementById('controlsPanel');
+  var $metaBar = document.getElementById('metaBar');
+  var $metaText = document.getElementById('metaText');
+  var $resetBtn = document.getElementById('resetFiltersBtn');
+  var $content = document.getElementById('content');
+  var $search = document.getElementById('searchInput');
+  var $searchClear = document.getElementById('searchClear');
+  var $srcSel = document.getElementById('srcSel');
+  var $catSel = document.getElementById('catSel');
+  var $dateSel = document.getElementById('dateSel');
+  var $sortSel = document.getElementById('sortSel');
+  var $toast = document.getElementById('toast');
+  var $toastMsg = document.getElementById('toastMsg');
+  var $toastUndo = document.getElementById('toastUndo');
+
+  function lsGet(k) { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
+
+  function esc(s) {
+    return (s == null ? '' : String(s)).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+
+  function safeUrl(u) {
+    var s = String(u || '').trim();
+    return /^https?:\/\/[^\s]+$/i.test(s) ? s : '';
+  }
+
+  function fmtTime(ms) {
+    if (!ms) return '';
+    var d = new Date(ms);
+    if (isNaN(d.getTime())) return '';
+    function z(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes());
+  }
+
+  function extractFeedIdFromText(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return '';
+    if (FEED_RE.test(s)) return s;
+    var m = s.match(/(daily-feed-insights-[A-Za-z0-9_-]{12,64})/);
+    return m ? m[1] : '';
+  }
+
+  function parseInitialParams() {
+    var hashStr = (location.hash || '').replace(/^#/, '');
+    var hashParams = new URLSearchParams(hashStr);
+    var searchParams = new URLSearchParams(location.search || '');
+    var candidate = hashParams.get('feed') || searchParams.get('feed') || searchParams.get('id') || lsGet(FEED_KEY);
+    var fid = extractFeedIdFromText(candidate);
+    var tab = hashParams.get('tab') || searchParams.get('tab') || 'all';
+    if (!/^(all|saved|liked)$/.test(tab)) tab = 'all';
+    state.tab = tab;
+    if (fid) {
+      state.feedId = fid;
+      lsSet(FEED_KEY, fid);
+      if (hashParams.get('feed') !== fid) {
+        try { history.replaceState(null, '', location.pathname + '#feed=' + encodeURIComponent(fid)); } catch (_) {}
+      }
+    }
+  }
+
+  function showToast(msg, undoData) {
+    $toastMsg.textContent = msg || '';
+    undoPayload = undoData || null;
+    $toastUndo.style.display = undoPayload ? 'inline-block' : 'none';
+    $toast.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      $toast.classList.remove('show');
+      undoPayload = null;
+    }, undoPayload ? 5000 : 2000);
+  }
+
+  function syncParentCache() {
+    if (!state.feedId) return;
+    var map = {};
+    state.items.forEach(function (it) {
+      if (!it.liked && !it.saved) return;
+      map[it.item_key] = {
+        liked: !!it.liked,
+        saved: !!it.saved,
+        liked_at: it.liked_at || 0,
+        saved_at: it.saved_at || 0,
+        note: it.note || '',
+        updated_at: it.updated_at || 0
+      };
+    });
+    lsSet('df_react_cache_' + state.feedId, JSON.stringify({ map: map, counts: state.counts, ts: Date.now() }));
+  }
+
+  function recomputeCounts() {
+    var total = 0, saved = 0, liked = 0;
+    state.items.forEach(function (it) {
+      if (!it.liked && !it.saved) return;
+      total++;
+      if (it.saved) saved++;
+      if (it.liked) liked++;
+    });
+    state.counts = { total: total, saved: saved, liked: liked };
+  }
+
+  function populateDynamicFilters() {
+    var cats = {};
+    var dates = {};
+    state.items.forEach(function (it) {
+      var sn = it.snapshot || {};
+      if (sn.category) cats[sn.category] = (cats[sn.category] || 0) + 1;
+      if (sn.feed_date) dates[sn.feed_date] = (dates[sn.feed_date] || 0) + 1;
+    });
+    var catKeys = Object.keys(cats).sort();
+    var prevCat = state.cat;
+    $catSel.innerHTML = '<option value="all">全部分类</option>' + catKeys.map(function (c) {
+      return '<option value="' + esc(c) + '">' + esc(c) + ' (' + cats[c] + ')</option>';
+    }).join('');
+    $catSel.value = catKeys.indexOf(prevCat) >= 0 ? prevCat : 'all';
+    state.cat = $catSel.value;
+
+    var dateKeys = Object.keys(dates).sort().reverse();
+    var prevDate = state.date;
+    $dateSel.innerHTML = '<option value="all">全部日期</option>' + dateKeys.map(function (d) {
+      return '<option value="' + esc(d) + '">' + esc(d) + ' (' + dates[d] + ')</option>';
+    }).join('');
+    $dateSel.value = dateKeys.indexOf(prevDate) >= 0 ? prevDate : 'all';
+    state.date = $dateSel.value;
+  }
+
+  function getFilteredItems() {
+    var q = (state.q || '').trim().toLowerCase();
+    var out = state.items.filter(function (it) {
+      if (!it.liked && !it.saved) return false;
+      if (state.tab === 'saved' && !it.saved) return false;
+      if (state.tab === 'liked' && !it.liked) return false;
+      var sn = it.snapshot || {};
+      if (state.src !== 'all' && sn.src !== state.src) return false;
+      if (state.cat !== 'all' && (sn.category || '') !== state.cat) return false;
+      if (state.date !== 'all' && (sn.feed_date || '') !== state.date) return false;
+      if (q) {
+        var hay = [
+          sn.author, sn.text, sn.why, sn.reason, sn.breakthrough, sn.gap, sn.action,
+          sn.category, sn.feed_date, sn.src_label, sn.url, it.note,
+          (sn.badges || []).join(' ')
+        ].join(' ').toLowerCase();
+        var terms = q.split(/\s+/).filter(Boolean);
+        for (var i = 0; i < terms.length; i++) {
+          if (hay.indexOf(terms[i]) === -1) return false;
+        }
+      }
+      return true;
+    });
+
+    out.sort(function (a, b) {
+      var sa = a.snapshot || {}, sb = b.snapshot || {};
+      if (state.sort === 'feed_date') {
+        var da = sa.feed_date || '', db = sb.feed_date || '';
+        if (da !== db) return db.localeCompare(da);
+        return (b.updated_at || 0) - (a.updated_at || 0);
+      }
+      if (state.sort === 'score') {
+        var na = sa.score == null ? -1 : Number(sa.score);
+        var nb = sb.score == null ? -1 : Number(sb.score);
+        if (na !== nb) return nb - na;
+        return (b.updated_at || 0) - (a.updated_at || 0);
+      }
+      var ta = state.tab === 'saved' ? (a.saved_at || a.updated_at || 0)
+             : state.tab === 'liked' ? (a.liked_at || a.updated_at || 0)
+             : (a.updated_at || 0);
+      var tb = state.tab === 'saved' ? (b.saved_at || b.updated_at || 0)
+             : state.tab === 'liked' ? (b.liked_at || b.updated_at || 0)
+             : (b.updated_at || 0);
+      return tb - ta;
+    });
+    return out;
+  }
+
+  function renderBindView(errMsg) {
+    $controls.style.display = 'none';
+    $metaBar.style.display = 'none';
+    $back.style.display = 'none';
+    $content.innerHTML =
+      '<div class="bind-box">'
+      + '<h2>绑定你的每日情报流</h2>'
+      + '<p>从每日情报流页面顶部的「⭐ 我的赞藏」点进来会自动绑定；也可以把你的每日情报流链接粘贴在下方，即可同步所有设备上的点赞和收藏。</p>'
+      + '<form class="bind-form" id="bindForm">'
+      + '<input id="bindInput" type="text" placeholder="粘贴 render.html?id=daily-feed-insights-..." autocomplete="off">'
+      + '<div class="bind-err" id="bindErr">' + esc(errMsg || '') + '</div>'
+      + '<button class="pill-btn primary" type="submit" style="justify-content:center;height:40px">绑定并查看赞藏</button>'
+      + '</form>'
+      + '</div>';
+    var form = document.getElementById('bindForm');
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var val = document.getElementById('bindInput').value;
+      var fid = extractFeedIdFromText(val);
+      if (!fid) {
+        document.getElementById('bindErr').textContent = '链接里没找到有效的每日情报流 ID，请粘贴完整链接。';
+        return;
+      }
+      state.feedId = fid;
+      lsSet(FEED_KEY, fid);
+      try { history.replaceState(null, '', location.pathname + '#feed=' + encodeURIComponent(fid)); } catch (_) {}
+      loadFromCloud();
+    });
+  }
+
+  function renderCardHtml(it) {
+    var sn = it.snapshot || {};
+    var k = it.item_key;
+    var score = sn.score;
+    var scoreHtml = '';
+    if (score != null && score !== '') {
+      var cls = score >= 80 ? 'score' : (score >= 60 ? 'score good' : '');
+      scoreHtml = '<span class="badge ' + cls + '">' + esc(score) + '</span>';
+    }
+    var mrHtml = sn.must_read ? '<span class="badge mr">必读</span>' : '';
+    var srcLabel = sn.src_label || (sn.src === 'twitter' ? '推特' : (sn.src === 'weibo' ? '微博' : ''));
+    var srcHtml = srcLabel ? '<span class="badge src">' + esc(srcLabel) + '</span>' : '';
+    var dateHtml = sn.feed_date ? '<span class="badge date">' + esc(sn.feed_date) + ' 日报</span>' : '';
+    var catHtml = sn.category ? '<span class="badge">' + esc(sn.category) + '</span>' : '';
+    var badgesHtml = (sn.badges || []).slice(0, 4).map(function (b) {
+      return '<span class="badge">' + esc(b) + '</span>';
+    }).join('');
+
+    var fullText = sn.text || '';
+    var isLong = fullText.length > 260;
+    var isExp = !!state.expanded[k];
+    var shownText = (isLong && !isExp) ? (fullText.slice(0, 260) + '…') : fullText;
+
+    var deepParts = [];
+    if (sn.breakthrough) deepParts.push('<div class="bt"><span class="tag-lb">⚡ 凭什么高分</span>' + esc(sn.breakthrough) + '</div>');
+    if (sn.gap) deepParts.push('<div class="gap"><span class="tag-lb">🎯 差距分析</span>' + esc(sn.gap) + '</div>');
+    if (sn.action) deepParts.push('<div class="act"><span class="tag-lb">▶ 下一步</span>' + esc(sn.action) + '</div>');
+    var deepHtml = deepParts.length
+      ? '<details class="deep"><summary>展开高分理由 / 差距与下一步</summary><div class="deep-box">' + deepParts.join('') + '</div></details>'
+      : '';
+
+    var noteHtml = '';
+    if (state.editing[k]) {
+      noteHtml = '<div class="note-editor">'
+        + '<textarea data-note-input="' + esc(k) + '" maxlength="500" placeholder="写一句备注或标签，方便以后搜回来…">' + esc(it.note || '') + '</textarea>'
+        + '<div class="note-editor-btns">'
+        + '<button class="pill-btn" type="button" data-act="cancel-note" data-key="' + esc(k) + '">取消</button>'
+        + '<button class="pill-btn primary" type="button" data-act="save-note" data-key="' + esc(k) + '">保存备注</button>'
+        + '</div></div>';
+    } else if (it.note) {
+      noteHtml = '<div class="note-box" data-act="edit-note" data-key="' + esc(k) + '" title="点击修改备注">📝 ' + esc(it.note) + '</div>';
+    }
+
+    var dayUrl = 'render.html?id=' + encodeURIComponent(state.feedId)
+      + (sn.feed_date ? '&date=' + encodeURIComponent(sn.feed_date) : '')
+      + '&item=' + encodeURIComponent(k);
+    var mainUrl = safeUrl(sn.url);
+    var extraLinksHtml = (sn.extra_links || []).map(function (u, idx) {
+      var su = safeUrl(u);
+      return su ? '<a class="pill-link ext" href="' + esc(su) + '" target="_blank" rel="noopener">外链 ' + (idx + 1) + ' ↗</a>' : '';
+    }).join('');
+
+    var opTime = fmtTime(it.updated_at || it.saved_at || it.liked_at);
+
+    return '<article class="card ' + (sn.must_read ? 'must' : '') + '" data-key="' + esc(k) + '">'
+      + '<div class="card-meta">'
+      + scoreHtml + mrHtml + srcHtml + dateHtml + catHtml + badgesHtml
+      + '<span class="author">' + esc(sn.author || '情报条目') + '</span>'
+      + (opTime ? '<span class="act-time">操作于 ' + esc(opTime) + '</span>' : '')
+      + '</div>'
+      + (shownText ? '<div class="card-text">' + esc(shownText) + '</div>' : '')
+      + (isLong ? '<button class="more-btn" type="button" data-act="expand" data-key="' + esc(k) + '">' + (isExp ? '收起全文' : '展开全文') + '</button>' : '')
+      + (sn.why ? '<div class="why">' + esc(sn.why) + '</div>' : '')
+      + (sn.reason ? '<div class="reason">' + esc(sn.reason) + '</div>' : '')
+      + deepHtml
+      + noteHtml
+      + '<div class="card-foot">'
+      + '<div class="foot-left">'
+      + '<button class="pill-btn ' + (it.liked ? 'on-like' : '') + '" type="button" data-act="toggle-like" data-key="' + esc(k) + '">' + (it.liked ? '👍 已赞' : '👍 点赞') + '</button>'
+      + '<button class="pill-btn ' + (it.saved ? 'on-save' : '') + '" type="button" data-act="toggle-save" data-key="' + esc(k) + '">' + (it.saved ? '⭐ 已藏' : '⭐ 收藏') + '</button>'
+      + '<button class="pill-btn" type="button" data-act="edit-note" data-key="' + esc(k) + '">' + (it.note ? '📝 改备注' : '✎ 备注') + '</button>'
+      + '</div>'
+      + '<div class="foot-right">'
+      + '<a class="pill-link accent" href="' + esc(dayUrl) + '">回当天日报</a>'
+      + (mainUrl ? '<a class="pill-link ext" href="' + esc(mainUrl) + '" target="_blank" rel="noopener">看原文 ↗</a>' : '')
+      + extraLinksHtml
+      + '</div>'
+      + '</div>'
+      + '</article>';
+  }
+
+  function render() {
+    if (!state.feedId) {
+      renderBindView('');
+      return;
+    }
+    $back.href = 'render.html?id=' + encodeURIComponent(state.feedId);
+    $back.style.display = 'inline-flex';
+    $controls.style.display = 'grid';
+
+    document.getElementById('cntAll').textContent = String(state.counts.total || 0);
+    document.getElementById('cntSaved').textContent = String(state.counts.saved || 0);
+    document.getElementById('cntLiked').textContent = String(state.counts.liked || 0);
+    document.querySelectorAll('.tab-btn').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.tab === state.tab);
+    });
+    $searchClear.classList.toggle('show', !!state.q);
+
+    if (state.loading && !state.items.length) {
+      $metaBar.style.display = 'none';
+      $content.innerHTML = '<div class="empty-box"><p>正在同步云端赞藏…</p></div>';
+      return;
+    }
+    if (state.error && !state.items.length) {
+      $metaBar.style.display = 'none';
+      $content.innerHTML = '<div class="empty-box"><h2>同步失败</h2><p>' + esc(state.error) + '</p>'
+        + '<button class="pill-btn primary" type="button" id="retryLoadBtn">重新加载</button></div>';
+      document.getElementById('retryLoadBtn').addEventListener('click', loadFromCloud);
+      return;
+    }
+
+    var filtered = getFilteredItems();
+    var hasFilter = !!(state.q || state.src !== 'all' || state.cat !== 'all' || state.date !== 'all');
+    $metaBar.style.display = 'flex';
+    $resetBtn.style.display = hasFilter ? 'inline-block' : 'none';
+    $metaText.innerHTML = '当前显示 <b>' + filtered.length + '</b> 条 · 全部赞藏 <b>' + (state.counts.total || 0)
+      + '</b>（收藏 <b>' + (state.counts.saved || 0) + '</b> · 点赞 <b>' + (state.counts.liked || 0) + '</b>）';
+
+    if (!state.items.length) {
+      $content.innerHTML =
+        '<div class="empty-box">'
+        + '<h2>还没有点赞或收藏的内容</h2>'
+        + '<p>在每日情报流中点任意卡片底部的「👍 点赞」或「⭐ 收藏」，这里会自动跨设备云端同步，随时搜索找回。</p>'
+        + '<a class="pill-btn primary" href="' + esc($back.href) + '" style="text-decoration:none">去今日情报流看看</a>'
+        + '</div>';
+      return;
+    }
+
+    if (!filtered.length) {
+      $content.innerHTML =
+        '<div class="empty-box">'
+        + '<h2>没有匹配的条目</h2>'
+        + '<p>换个关键词或切换筛选条件试试。</p>'
+        + (hasFilter ? '<button class="pill-btn primary" type="button" id="emptyResetBtn">清空筛选</button>' : '')
+        + '</div>';
+      var eb = document.getElementById('emptyResetBtn');
+      if (eb) eb.addEventListener('click', resetFilters);
+      return;
+    }
+
+    $content.innerHTML = filtered.map(renderCardHtml).join('');
+  }
+
+  function resetFilters() {
+    state.q = '';
+    state.src = 'all';
+    state.cat = 'all';
+    state.date = 'all';
+    $search.value = '';
+    $srcSel.value = 'all';
+    $catSel.value = 'all';
+    $dateSel.value = 'all';
+    render();
+  }
+
+  function loadFromCloud() {
+    if (!state.feedId) { render(); return; }
+    state.loading = true;
+    state.error = '';
+    render();
+    fetch(API + '?feed_id=' + encodeURIComponent(state.feedId) + '&mode=full', { cache: 'no-store' })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j }; }); })
+      .then(function (res) {
+        state.loading = false;
+        if (!res.j || !res.j.success) {
+          if (res.status === 404 || (res.j && res.j.error === 'feed_not_found')) {
+            state.feedId = '';
+            renderBindView('这个情报流 ID 不存在或已过期，请重新粘贴最新的情报流链接。');
+            return;
+          }
+          state.error = (res.j && res.j.error) || ('HTTP ' + res.status);
+          render();
+          return;
+        }
+        state.items = res.j.items || [];
+        state.counts = res.j.counts || (recomputeCounts(), state.counts);
+        populateDynamicFilters();
+        syncParentCache();
+        render();
+      })
+      .catch(function (e) {
+        state.loading = false;
+        state.error = '网络不通：' + ((e && e.message) || '请稍后重试');
+        render();
+      });
+  }
+
+  function postAction(payload) {
+    return fetch(API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function (r) { return r.json(); });
+  }
+
+  function findItem(key) {
+    for (var i = 0; i < state.items.length; i++) {
+      if (state.items[i].item_key === key) return { idx: i, item: state.items[i] };
+    }
+    return null;
+  }
+
+  function toggleField(key, field) {
+    var found = findItem(key);
+    if (!found) return;
+    var it = found.item;
+    var backup = JSON.parse(JSON.stringify(it));
+    var nextVal = !it[field];
+    it[field] = nextVal;
+    it.updated_at = Date.now();
+    var removedNow = !it.liked && !it.saved;
+    if (removedNow) state.items.splice(found.idx, 1);
+    recomputeCounts();
+    populateDynamicFilters();
+    syncParentCache();
+    render();
+
+    if (removedNow) {
+      showToast('已移出赞藏列表', {
+        feed_id: state.feedId,
+        item_key: key,
+        liked: backup.liked,
+        saved: backup.saved,
+        note: backup.note || '',
+        snapshot: backup.snapshot || {}
+      });
+    } else {
+      showToast(field === 'saved' ? (nextVal ? '⭐ 已收藏' : '已取消收藏') : (nextVal ? '👍 已点赞' : '已取消点赞'));
+    }
+
+    postAction({ action: 'toggle', feed_id: state.feedId, item_key: key, field: field, value: nextVal })
+      .then(function (res) {
+        if (!res || !res.success) throw new Error((res && res.error) || 'failed');
+        if (res.counts) state.counts = res.counts;
+        syncParentCache();
+        render();
+      })
+      .catch(function () {
+        if (removedNow) state.items.splice(found.idx, 0, backup);
+        else state.items[found.idx] = backup;
+        recomputeCounts();
+        populateDynamicFilters();
+        syncParentCache();
+        render();
+        showToast('同步失败，已恢复');
+      });
+  }
+
+  function saveNote(key, noteText) {
+    var found = findItem(key);
+    if (!found) return;
+    var it = found.item;
+    var prevNote = it.note || '';
+    var cleaned = String(noteText || '').trim().slice(0, 500);
+    it.note = cleaned;
+    it.updated_at = Date.now();
+    delete state.editing[key];
+    syncParentCache();
+    render();
+
+    postAction({ action: 'note', feed_id: state.feedId, item_key: key, note: cleaned })
+      .then(function (res) {
+        if (!res || !res.success) throw new Error((res && res.error) || 'failed');
+        showToast(cleaned ? '📝 备注已保存' : '备注已清除');
+      })
+      .catch(function () {
+        it.note = prevNote;
+        syncParentCache();
+        render();
+        showToast('备注保存失败，请重试');
+      });
+  }
+
+  function exportMarkdown() {
+    var rows = getFilteredItems();
+    if (!rows.length) { showToast('当前列表没有可导出的内容'); return; }
+    var lines = ['# 每日情报 · 我的赞藏', '', '导出时间：' + fmtTime(Date.now()) + ' · 共 ' + rows.length + ' 条', ''];
+    rows.forEach(function (it, i) {
+      var sn = it.snapshot || {};
+      var flags = [it.saved ? '⭐收藏' : '', it.liked ? '👍点赞' : ''].filter(Boolean).join(' / ');
+      lines.push('## ' + (i + 1) + '. ' + (sn.author || '情报') + (sn.feed_date ? '（' + sn.feed_date + '）' : '') + ' · ' + flags);
+      if (sn.score != null) lines.push('- 评分：' + sn.score + (sn.must_read ? '（必读）' : '') + (sn.category ? ' · 分类：' + sn.category : ''));
+      if (it.note) lines.push('- 我的备注：' + it.note);
+      if (sn.text) lines.push('\n' + sn.text + '\n');
+      if (sn.why) lines.push('> ' + sn.why);
+      if (sn.reason) lines.push('> 评语：' + sn.reason);
+      if (sn.action) lines.push('> 下一步：' + sn.action);
+      if (sn.url) lines.push('- 原文：' + sn.url);
+      lines.push('');
+    });
+    var blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'daily-feed-saved-' + new Date().toISOString().slice(0, 10) + '.md';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    showToast('已导出 ' + rows.length + ' 条为 Markdown');
+  }
+
+  document.querySelectorAll('.tab-btn').forEach(function (b) {
+    b.addEventListener('click', function () {
+      state.tab = b.dataset.tab;
+      render();
+    });
+  });
+  $search.addEventListener('input', function (e) { state.q = e.target.value; render(); });
+  $searchClear.addEventListener('click', function () { state.q = ''; $search.value = ''; $search.focus(); render(); });
+  $srcSel.addEventListener('change', function (e) { state.src = e.target.value; render(); });
+  $catSel.addEventListener('change', function (e) { state.cat = e.target.value; render(); });
+  $dateSel.addEventListener('change', function (e) { state.date = e.target.value; render(); });
+  $sortSel.addEventListener('change', function (e) { state.sort = e.target.value; render(); });
+  $resetBtn.addEventListener('click', resetFilters);
+  document.getElementById('refreshBtn').addEventListener('click', function () { loadFromCloud(); showToast('正在刷新云端数据…'); });
+  document.getElementById('exportBtn').addEventListener('click', exportMarkdown);
+
+  $toastUndo.addEventListener('click', function () {
+    if (!undoPayload) return;
+    var p = undoPayload;
+    undoPayload = null;
+    $toast.classList.remove('show');
+    postAction({ action: 'set', feed_id: p.feed_id, item_key: p.item_key, liked: p.liked, saved: p.saved, note: p.note, snapshot: p.snapshot })
+      .then(function (res) {
+        if (res && res.success) {
+          showToast('已撤销恢复');
+          loadFromCloud();
+        } else {
+          showToast('撤销失败');
+        }
+      })
+      .catch(function () { showToast('撤销失败'); });
+  });
+
+  $content.addEventListener('click', function (e) {
+    var el = e.target.closest && e.target.closest('[data-act]');
+    if (!el) return;
+    var act = el.getAttribute('data-act');
+    var key = el.getAttribute('data-key');
+    if (!key) return;
+    if (act === 'expand') {
+      state.expanded[key] = !state.expanded[key];
+      render();
+    } else if (act === 'toggle-like') {
+      toggleField(key, 'liked');
+    } else if (act === 'toggle-save') {
+      toggleField(key, 'saved');
+    } else if (act === 'edit-note') {
+      state.editing[key] = true;
+      render();
+      var ta = $content.querySelector('textarea[data-note-input="' + key.replace(/"/g, '') + '"]');
+      if (ta) ta.focus();
+    } else if (act === 'cancel-note') {
+      delete state.editing[key];
+      render();
+    } else if (act === 'save-note') {
+      var ta2 = $content.querySelector('textarea[data-note-input="' + key.replace(/"/g, '') + '"]');
+      saveNote(key, ta2 ? ta2.value : '');
+    }
+  });
+
+  $content.addEventListener('keydown', function (e) {
+    var ta = e.target && e.target.getAttribute && e.target.getAttribute('data-note-input');
+    if (!ta) return;
+    if (e.key === 'Escape') { delete state.editing[ta]; render(); }
+    else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveNote(ta, e.target.value); }
+  });
+
+  window.addEventListener('hashchange', function () {
+    parseInitialParams();
+    loadFromCloud();
+  });
+
+  parseInitialParams();
+  loadFromCloud();
+})();
+</script>
+</body>
+</html>
