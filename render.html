@@ -95,23 +95,11 @@ body {
   color: #f6d365; font-size: 14px; cursor: pointer; }
 #rc-form .rc-send:disabled { opacity: .5; }
 #rc-form .rc-msg { color: #8a8070; font-size: 12px; flex: 1; }
-/* ── 每日情报流赞藏悬浮入口与轻提示（1207）：仅 daily-feed-insights-* 显示，父文档层真 fixed ── */
-#df-fab { position: fixed; right: 14px; bottom: max(18px, env(safe-area-inset-bottom)); z-index: 99989;
-  display: none; align-items: center; gap: 6px; padding: 9px 14px; border-radius: 999px;
-  border: 1px solid rgba(212,175,55,.65); background: rgba(20,24,33,.92); color: #f4d36e;
-  font-size: 13.5px; font-weight: 600; text-decoration: none; cursor: pointer;
-  box-shadow: 0 6px 22px rgba(0,0,0,.5); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-  transition: transform .15s ease, opacity .15s ease; }
-#df-fab.show { display: inline-flex; }
-#df-fab.df-with-rc { bottom: max(68px, calc(env(safe-area-inset-bottom) + 56px)); }
-#df-fab:active { transform: scale(.96); opacity: .85; }
-#df-fab .df-fab-cnt { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
-  background: #d4af37; color: #16140f; font-size: 11.5px; font-weight: 700;
-  display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
-#df-toast { position: fixed; left: 50%; bottom: max(72px, calc(env(safe-area-inset-bottom) + 60px));
+/* ── 每日情报流赞和收藏的失败提示（1209 起只在没存上时出；悬浮入口已撤）：父文档层真 fixed ── */
+#df-toast { position: fixed; left: 50%; bottom: max(28px, calc(env(safe-area-inset-bottom) + 16px));
   transform: translate(-50%, 8px); z-index: 99995; opacity: 0; pointer-events: none;
-  padding: 8px 16px; border-radius: 999px; background: rgba(24,29,39,.95); color: #f0ece2;
-  border: 1px solid rgba(212,175,55,.45); font-size: 13px; white-space: nowrap; max-width: 90vw;
+  padding: 8px 16px; border-radius: 999px; background: rgba(24,29,39,.96); color: #f0ece2;
+  border: 1px solid #3a4356; font-size: 13px; white-space: nowrap; max-width: 90vw;
   overflow: hidden; text-overflow: ellipsis; box-shadow: 0 6px 20px rgba(0,0,0,.45);
   transition: opacity .18s ease, transform .18s ease; }
 #df-toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -144,7 +132,6 @@ body {
   </form>
 </div>
 
-<a id="df-fab" href="feed-saved.html" aria-label="查看我的赞藏">⭐ 我的赞藏 <span class="df-fab-cnt" id="df-fab-cnt">0</span></a>
 <div id="df-toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -456,16 +443,22 @@ window.addEventListener('hashchange', function() {
   window.rcShowFab = function () { if (panel.style.display !== 'block') fab.style.display = 'block'; };
 })();
 
-// ── 每日情报流赞藏系统（1207）：仅对私有 daily-feed-insights-* 生效 ──────────
-// 架构：父文档负责云端同步、localStorage 乐观缓存、串行队列与真 fixed 悬浮入口；
-// iframe 注入轻量脚本负责卡片识别、按钮挂载、乐观视觉反馈与定位高亮。
+// ── 每日情报流的赞和收藏（1207 初版，1209 重排）：只对私有 daily-feed-insights-* 生效 ──────────
+// 父文档：云端同步、本地缓存、按条串行的写队列、失败提示。
+// iframe（dfFrameMain 整段序列化后注入）：认卡片、挂按钮、点了先变样、定位高亮。
+// 1209 重排的来历（上线一天半，一条赞和收藏都没有）：
+//   · 按钮原先在卡片正文最底下——低分折叠的卡（当天 178 张里 98 张）正文不显示，按钮跟着看不见；
+//     41 张卡比一屏还长，要划到底才点得到。
+//   · 三个带表情的大圆钮、常驻悬浮钮挡正文、页头再一个同样的金钮、每点一下弹一条提示。
+// 现在：两个小图标在卡片头部时间那一行（折叠也看得见）；长卡底部「原文」那一行再放一对；
+//       入口只留页头一个「赞和收藏」；点了只变图标不弹提示，存失败才提示。备注只在查看页里写。
+// ⚠️ 条目的键不能动（makeKey / normUrl / extractCard 里取 seed 的那几行）：云端按键认条目，
+//    改了，已存的赞和收藏就对不上卡片。回归 tests/test_feed_reactions_ui_1209.py 钉着三个键值。
 (function () {
   if (!IS_DAILY_FEED) return;
   var CACHE_KEY = 'df_react_cache_' + id;
   var FEED_KEY = 'df_saved_feed_id';
   var SAVED_BASE = 'feed-saved.html#feed=' + encodeURIComponent(id);
-  var fab = document.getElementById('df-fab');
-  var fabCnt = document.getElementById('df-fab-cnt');
   var toastEl = document.getElementById('df-toast');
   var dfMap = {};
   var dfCounts = { total: 0, saved: 0, liked: 0 };
@@ -474,18 +467,13 @@ window.addEventListener('hashchange', function() {
   var toastTimer = null;
 
   try { localStorage.setItem(FEED_KEY, id); } catch (_) {}
-  if (fab) {
-    fab.href = SAVED_BASE;
-    if (params.get('comment') === '1') fab.classList.add('df-with-rc');
-    fab.addEventListener('click', function () { pFlushScroll(); });
-  }
 
   function showToast(msg) {
     if (!toastEl || !msg) return;
     toastEl.textContent = msg;
     toastEl.classList.add('show');
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 1800);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2400);
   }
 
   function recomputeCounts(m) {
@@ -500,10 +488,6 @@ window.addEventListener('hashchange', function() {
     return { total: total, saved: saved, liked: liked };
   }
 
-  function updateFab() {
-    if (fabCnt) fabCnt.textContent = String(dfCounts.total || 0);
-  }
-
   function saveCache() {
     try { localStorage.setItem(CACHE_KEY, JSON.stringify({ map: dfMap, counts: dfCounts, ts: Date.now() })); } catch (_) {}
   }
@@ -516,7 +500,6 @@ window.addEventListener('hashchange', function() {
       if (c && c.map && typeof c.map === 'object') {
         dfMap = c.map;
         dfCounts = recomputeCounts(dfMap);
-        updateFab();
       }
     } catch (_) {}
   }
@@ -529,13 +512,7 @@ window.addEventListener('hashchange', function() {
     }
     if (!win) return;
     try {
-      win.postMessage({
-        type: 'dfState',
-        map: dfMap,
-        counts: dfCounts,
-        savedUrl: SAVED_BASE,
-        targetItem: dfTargetItem || '',
-      }, '*');
+      win.postMessage({ type: 'dfState', map: dfMap, counts: dfCounts, targetItem: dfTargetItem || '' }, '*');
     } catch (_) {}
   }
 
@@ -550,12 +527,12 @@ window.addEventListener('hashchange', function() {
         dfMap = d.map;
         dfCounts = d.counts || recomputeCounts(dfMap);
         saveCache();
-        updateFab();
         pushToFrame();
       })
       .catch(function () {});
   }
 
+  // 同一条的写操作排队：连点两下，后一下等前一下回来再发，云端最后的状态和屏幕上一致
   function enqueue(itemKey, fn) {
     var prev = keyChains[itemKey] || Promise.resolve();
     var next = prev.then(fn, fn);
@@ -571,6 +548,12 @@ window.addEventListener('hashchange', function() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }).then(function (r) { return r.json(); });
+  }
+
+  function commit(sourceWin) {
+    dfCounts = recomputeCounts(dfMap);
+    saveCache();
+    pushToFrame(sourceWin);
   }
 
   window.dfHandleMsg = function (d, sourceWin) {
@@ -591,8 +574,7 @@ window.addEventListener('hashchange', function() {
     }
     if (d.type === 'dfOpenSaved') {
       pFlushScroll();
-      var tab = d.tab && /^(all|saved|liked)$/.test(d.tab) ? '&tab=' + d.tab : '';
-      window.top.location.href = SAVED_BASE + tab;
+      window.top.location.href = SAVED_BASE;
       return;
     }
     if (d.type === 'dfToggle') {
@@ -608,272 +590,287 @@ window.addEventListener('hashchange', function() {
         nextEntry.updated_at = Date.now();
         if (!nextEntry.liked && !nextEntry.saved) delete dfMap[k];
         else dfMap[k] = nextEntry;
-        dfCounts = recomputeCounts(dfMap);
-        saveCache();
-        updateFab();
-        pushToFrame(sourceWin);
-        if (field === 'saved') showToast(val ? '⭐ 已收藏，点「我的赞藏」随时找回' : '已取消收藏');
-        else showToast(val ? '👍 已点赞' : '已取消点赞');
+        commit(sourceWin);                    // 先变样，再去存
         return postReaction({ action: 'toggle', feed_id: id, item_key: k, field: field, value: val, snapshot: snap })
           .then(function (res) {
             if (!res || !res.success) throw new Error((res && res.error) || 'failed');
             if (res.removed) delete dfMap[k];
             else if (res.item) dfMap[k] = { liked: !!res.item.liked, saved: !!res.item.saved, note: res.item.note || '', liked_at: res.item.liked_at || 0, saved_at: res.item.saved_at || 0, updated_at: res.item.updated_at || Date.now() };
-            dfCounts = res.counts || recomputeCounts(dfMap);
-            saveCache();
-            updateFab();
-            pushToFrame(sourceWin);
+            commit(sourceWin);
           })
           .catch(function () {
             if (prevEntry) dfMap[k] = prevEntry;
             else delete dfMap[k];
-            dfCounts = recomputeCounts(dfMap);
-            saveCache();
-            updateFab();
-            pushToFrame(sourceWin);
-            showToast('同步失败，已恢复原状态');
-          });
-      });
-      return;
-    }
-    if (d.type === 'dfNote') {
-      var nk = String(d.item_key || '');
-      if (!nk) return;
-      var noteText = String(d.note || '').trim().slice(0, 500);
-      var nsnap = d.snapshot || null;
-      enqueue(nk, function () {
-        var prevEntry = dfMap[nk] ? Object.assign({}, dfMap[nk]) : null;
-        var nextEntry = Object.assign({ liked: false, saved: false, note: '', liked_at: 0, saved_at: 0, updated_at: Date.now() }, prevEntry || {});
-        nextEntry.note = noteText;
-        if (!nextEntry.liked && !nextEntry.saved && noteText) nextEntry.saved = true;
-        if (nextEntry.liked || nextEntry.saved) dfMap[nk] = nextEntry;
-        dfCounts = recomputeCounts(dfMap);
-        saveCache();
-        updateFab();
-        pushToFrame(sourceWin);
-        return postReaction({ action: 'note', feed_id: id, item_key: nk, note: noteText, snapshot: nsnap })
-          .then(function (res) {
-            if (!res || !res.success) throw new Error((res && res.error) || 'failed');
-            if (res.removed) delete dfMap[nk];
-            else if (res.item) dfMap[nk] = { liked: !!res.item.liked, saved: !!res.item.saved, note: res.item.note || '', liked_at: res.item.liked_at || 0, saved_at: res.item.saved_at || 0, updated_at: res.item.updated_at || Date.now() };
-            dfCounts = res.counts || recomputeCounts(dfMap);
-            saveCache();
-            updateFab();
-            pushToFrame(sourceWin);
-            showToast(noteText ? '📝 备注已云端保存' : '备注已清除');
-          })
-          .catch(function () {
-            if (prevEntry) dfMap[nk] = prevEntry;
-            else delete dfMap[nk];
-            dfCounts = recomputeCounts(dfMap);
-            saveCache();
-            updateFab();
-            pushToFrame(sourceWin);
-            showToast('备注保存失败，请重试');
+            commit(sourceWin);
+            showToast(field === 'saved' ? '收藏没存上，已恢复原样' : '点赞没存上，已恢复原样');
           });
       });
     }
   };
 
-  window.dfShowFab = function () { if (fab) fab.classList.add('show'); };
+  // ↓ 这个函数整段转成文字塞进 iframe 里跑：里面不能用外面的任何变量，也别写「美元符号紧跟引号 / 数字 / 与号」
+  //   （塞进页面那一步用的是 String.replace，替换串里这几种写法会被当成占位符）。
+  function dfFrameMain(CFG) {
+    var RENDER_TITLE = String((CFG && CFG.title) || 'daily-feed-insights').slice(0, 120);
+    var LONG_PX = 560;      // 卡片高过这个数（大约半屏多）才在底部再放一对按钮
+    var IC_LIKE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3z"/><path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg>';
+    var IC_SAVE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>';
+    var stateMap = {}, counts = { total: 0, saved: 0, liked: 0 }, targetItem = '', focusTimer = null;
+
+    function send(m) { try { parent.postMessage(m, '*'); } catch (_) {} }
+
+    // ── 条目的键：以下到 extractCard 末尾照 1207 初版原样搬来，别改（见文件头 ⚠️）──
+    function h32(s, seed) { var h = seed >>> 0; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return ('00000000' + h.toString(16)).slice(-8); }
+    function makeKey(seed) { return 'df_' + h32(seed, 2166136261) + h32(seed, 3735928559); }
+    function normUrl(u) {
+      if (!u) return '';
+      var s = String(u).trim().replace(/#.*$/, '');
+      s = s.replace(/^https?:\/\/(?:www\.|mobile\.)?(?:twitter|x)\.com\//i, 'https://x.com/');
+      s = s.replace(/[?&](?:s|t|utm_[^=&]+|fbclid|ref)=[^&]*/gi, '').replace(/[?&]+$/, '').replace(/\?&/, '?').replace(/\/+$/, '');
+      return s;
+    }
+    function cleanBox(el, labelSel) { if (!el) return ''; var c = el.cloneNode(true); var lb = c.querySelector(labelSel); if (lb) lb.remove(); return (c.textContent || '').trim(); }
+    function directChild(parent, cls) {
+      if (!parent) return null;
+      for (var i = 0; i < parent.children.length; i++) {
+        if (parent.children[i].classList && parent.children[i].classList.contains(cls)) return parent.children[i];
+      }
+      return null;
+    }
+    function currentFeedDate() {
+      var sel = document.getElementById('dateSel');
+      if (sel && /^\d{4}-\d{2}-\d{2}$/.test(sel.value || '')) return sel.value;
+      var sb = document.querySelector('#summary b');
+      if (sb && /^\d{4}-\d{2}-\d{2}$/.test((sb.textContent || '').trim())) return sb.textContent.trim();
+      return '';
+    }
+    function extractCard(card) {
+      var meta = card.querySelector('.meta');
+      var body = card.querySelector('.body') || card;
+      var src = card.getAttribute('data-src') || '';
+      var srcEl = meta && meta.querySelector('.badge.src');
+      var srcLabel = srcEl ? (srcEl.textContent || '').trim() : (src === 'twitter' ? '推特' : (src === 'weibo' ? '微博' : ''));
+      var authorEl = meta && meta.querySelector('.author');
+      var author = authorEl ? (authorEl.textContent || '').trim() : '';
+      var timeEl = meta && meta.querySelector('.time');
+      var time = timeEl ? (timeEl.textContent || '').trim() : '';
+      var unscored = !!(meta && meta.querySelector('.badge.unscored'));
+      var rawScore = card.getAttribute('data-score');
+      var score = unscored ? null : (rawScore !== null && rawScore !== '' ? parseInt(rawScore, 10) : null);
+      var mustRead = card.classList.contains('must') || !!(meta && meta.querySelector('.badge.mr'));
+      var catEl = meta && meta.querySelector('.badge.cat');
+      var category = catEl ? (catEl.textContent || '').trim() : '';
+      var badges = [];
+      if (meta) { meta.querySelectorAll('.badge.help,.badge.value,.badge.strat').forEach(function (b) { var t = (b.textContent || '').trim(); if (t) badges.push(t); }); }
+      var textEl = directChild(body, 'text');
+      var text = textEl ? (textEl.textContent || '').trim() : '';
+      var whyEl = directChild(body, 'why');
+      var reasonEl = directChild(body, 'reason');
+      var btEl = directChild(body, 'bt');
+      var gapEl = directChild(body, 'gap');
+      var actEl = directChild(body, 'act');
+      var linksBox = directChild(body, 'links');
+      var mainUrl = '', extraLinks = [];
+      if (linksBox) {
+        linksBox.querySelectorAll('a[href]').forEach(function (a) {
+          var href = a.getAttribute('href') || '';
+          if (!/^https?:\/\//i.test(href)) return;
+          var lb = (a.textContent || '').trim();
+          if (!mainUrl && (lb === '原文' || !extraLinks.length)) { mainUrl = href; }
+          else if (href !== mainUrl && extraLinks.length < 3) { extraLinks.push(href); }
+        });
+      }
+      if (!mainUrl) { var vj = body.querySelector('a.vid-jump[href]'); if (vj && /^https?:\/\//i.test(vj.getAttribute('href') || '')) mainUrl = vj.getAttribute('href'); }
+      var nu = normUrl(mainUrl);
+      var seed = nu ? ('u|' + nu) : ('t|' + src + '|' + author + '|' + time + '|' + text.slice(0, 80));
+      var key = makeKey(seed);
+      return { key: key, snapshot: {
+        feed_date: currentFeedDate(), src: src, src_label: srcLabel, author: author, time: time, score: score,
+        must_read: mustRead, category: category, badges: badges.slice(0, 8), text: text.slice(0, 2500),
+        why: whyEl ? (whyEl.textContent || '').trim().slice(0, 300) : '',
+        reason: reasonEl ? (reasonEl.textContent || '').trim().slice(0, 1200) : '',
+        breakthrough: cleanBox(btEl, '.bt-label').slice(0, 800), gap: cleanBox(gapEl, '.gap-label').slice(0, 800),
+        action: cleanBox(actEl, '.act-label').slice(0, 600), url: mainUrl, extra_links: extraLinks, render_title: RENDER_TITLE } };
+    }
+    // ── 键到此为止 ──
+
+    function ensureHeaderEntry() {
+      var btn = document.getElementById('dfHeadSaved');
+      if (!btn) {
+        var h1 = document.querySelector('header.app h1');
+        if (!h1 || !h1.parentNode) return;
+        var row = document.createElement('div'); row.className = 'df-head-row';
+        h1.parentNode.insertBefore(row, h1); row.appendChild(h1);
+        btn = document.createElement('button'); btn.type = 'button'; btn.id = 'dfHeadSaved'; btn.className = 'df-entry';
+        btn.addEventListener('click', function () { send({ type: 'dfOpenSaved' }); });
+        row.appendChild(btn);
+      }
+      var n = counts.total || 0;
+      btn.innerHTML = '赞和收藏' + (n ? ' <b>' + n + '</b>' : '');
+      btn.setAttribute('aria-label', '查看赞过和收藏的，共 ' + n + ' 条');
+    }
+
+    function mkBtn(kind, cls) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = cls + ' df-' + kind; b.setAttribute('data-act', kind);
+      return b;
+    }
+    // 头部那一对：挂在时间后面，和时间包成一段（手机上时间靠左、图标靠右；电脑上一起靠右）
+    function mountHead(card) {
+      var meta = card.querySelector('.meta');
+      if (!meta || meta.querySelector('.df-acts')) return;
+      var tail = document.createElement('span'); tail.className = 'df-tail';
+      var timeEl = meta.querySelector('.time');
+      if (timeEl) { meta.insertBefore(tail, timeEl); tail.appendChild(timeEl); } else { meta.appendChild(tail); }
+      var acts = document.createElement('span'); acts.className = 'df-acts';
+      var lb = mkBtn('like', 'df-ib'); lb.innerHTML = IC_LIKE;
+      var sb = mkBtn('save', 'df-ib'); sb.innerHTML = IC_SAVE;
+      acts.appendChild(lb); acts.appendChild(sb); tail.appendChild(acts);
+    }
+    // 底部那一对：只给长卡，和「原文」同一行、同一个样子
+    function mountFoot(card) {
+      var body = card.querySelector('.body');
+      if (!body || card.querySelector('.df-foot')) return;
+      var links = directChild(body, 'links');
+      if (!links) { links = document.createElement('div'); links.className = 'links'; body.appendChild(links); }
+      var foot = document.createElement('span'); foot.className = 'df-foot';
+      foot.appendChild(mkBtn('like', 'df-chip')); foot.appendChild(mkBtn('save', 'df-chip'));
+      links.appendChild(foot);
+    }
+    function paintCard(card) {
+      var key = card.dataset.dfKey; if (!key) return;
+      var st = stateMap[key] || {};
+      card.querySelectorAll('.df-like,.df-save').forEach(function (b) {
+        var isLike = b.classList.contains('df-like');
+        var on = isLike ? !!st.liked : !!st.saved;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.setAttribute('aria-label', isLike ? (on ? '已赞，点一下取消' : '点赞') : (on ? '已收藏，点一下取消' : '收藏'));
+        if (b.classList.contains('df-chip')) {
+          var want = isLike ? (on ? '已赞' : '赞') : (on ? '已收藏' : '收藏');
+          if (b.getAttribute('data-lb') !== want) { b.setAttribute('data-lb', want); b.innerHTML = (isLike ? IC_LIKE : IC_SAVE) + '<span>' + want + '</span>'; }
+        }
+      });
+    }
+    function maybeFocusCard(card) {
+      if (!targetItem || card.dataset.dfKey !== targetItem) return;
+      targetItem = '';
+      if (card.classList.contains('collapsed')) { card.classList.remove('collapsed'); var tg = card.querySelector('.toggle'); if (tg) tg.remove(); }
+      card.classList.add('df-focus-hit');
+      setTimeout(function () {
+        var rect = card.getBoundingClientRect();
+        var y = Math.max(0, Math.round(rect.top + (window.scrollY || 0) - 20));
+        send({ type: 'scrollTo', y: y });
+        send({ type: 'dfFocusDone' });
+      }, 180);
+      if (focusTimer) clearTimeout(focusTimer);
+      focusTimer = setTimeout(function () { card.classList.remove('df-focus-hit'); }, 3200);
+    }
+    function enhanceList() {
+      ensureHeaderEntry();
+      var list = document.getElementById('list'); if (!list) return;
+      var cards = list.querySelectorAll('article.card');
+      var fresh = [];
+      cards.forEach(function (card) { if (!card.dataset.dfKey) fresh.push(card); });
+      // 先一口气量完高度再动页面：量一张改一张，一百多张卡会让手机卡一下
+      var tall = fresh.map(function (card) { return !card.classList.contains('collapsed') && card.getBoundingClientRect().height >= LONG_PX; });
+      fresh.forEach(function (card, i) {
+        card.dataset.dfKey = extractCard(card).key;     // 先取键，再往卡片里加东西
+        mountHead(card);
+        if (tall[i]) mountFoot(card);
+      });
+      cards.forEach(function (card) { paintCard(card); maybeFocusCard(card); });
+      if (fresh.length) growSoon();
+    }
+    // 图片晚到、卡片后来才变长的：再量一遍没有底部那对的卡，够长就补上
+    var growTimer = null;
+    function growFoots() {
+      var list = document.getElementById('list'); if (!list) return;
+      var cand = [];
+      list.querySelectorAll('article.card').forEach(function (c) {
+        if (c.dataset.dfKey && !c.classList.contains('collapsed') && !c.querySelector('.df-foot')) cand.push(c);
+      });
+      var tall = cand.map(function (c) { return c.getBoundingClientRect().height >= LONG_PX; });
+      cand.forEach(function (c, i) { if (tall[i]) { mountFoot(c); paintCard(c); } });
+    }
+    function growSoon() { if (growTimer) clearTimeout(growTimer); growTimer = setTimeout(growFoots, 350); }
+    function bindEvents() {
+      var list = document.getElementById('list'); if (!list || list.dataset.dfBound) return;
+      list.dataset.dfBound = '1';
+      list.addEventListener('load', growSoon, true);     // 图片的 load 不冒泡，捕获阶段接得到
+      window.addEventListener('load', growSoon);
+      list.addEventListener('click', function (e) {
+        var t = e.target;
+        var tg = t && t.closest && t.closest('.toggle');
+        if (tg) {       // 展开低分卡：展开后够长就补底部那一对
+          var c0 = tg.closest('article.card');
+          if (c0) setTimeout(function () { if (c0.getBoundingClientRect().height >= LONG_PX) { mountFoot(c0); paintCard(c0); } }, 0);
+          return;
+        }
+        var btn = t && t.closest && t.closest('.df-ib,.df-chip');
+        if (!btn) return;
+        var card = btn.closest('article.card'); if (!card) return;
+        e.stopPropagation(); e.preventDefault();
+        var info = extractCard(card);
+        var key = card.dataset.dfKey || info.key;
+        var cur = stateMap[key] || {};
+        var field = btn.getAttribute('data-act') === 'like' ? 'liked' : 'saved';
+        btn.classList.add('pop'); setTimeout(function () { btn.classList.remove('pop'); }, 340);
+        send({ type: 'dfToggle', item_key: key, field: field, value: !cur[field], snapshot: info.snapshot });
+      }, true);
+      if (window.MutationObserver) {
+        var pending = false;
+        new MutationObserver(function () {
+          if (pending) return; pending = true;
+          Promise.resolve().then(function () { pending = false; enhanceList(); });
+        }).observe(list, { childList: true });
+      }
+    }
+    window.addEventListener('message', function (e) {
+      var d = e.data || {};
+      if (d.type === 'dfState') {
+        stateMap = d.map || {}; counts = d.counts || { total: 0, saved: 0, liked: 0 };
+        if (d.targetItem) targetItem = d.targetItem;
+        enhanceList();
+      }
+    });
+    function boot() { bindEvents(); enhanceList(); send({ type: 'dfReady' }); }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+  }
+
+  // iframe 里的样式：颜色、圆角、字号都取情报流页面自己的（.badge / .links a / .tabs button），不另起一套
+  var DF_CSS = [
+    '.df-head-row{display:flex;align-items:center;justify-content:space-between;gap:10px}',
+    '.df-head-row h1{min-width:0}',
+    '.df-entry{flex:none;display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:999px;border:1px solid var(--border,#262d3a);background:var(--panel,#161a22);color:var(--text-dim,#9aa3b2);font-family:inherit;font-size:12px;line-height:1.3;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent}',
+    '.df-entry b{color:var(--accent,#d4af37);font-weight:600}',
+    '.df-entry:active{opacity:.7}',
+    '.df-tail{display:flex;align-items:center;gap:8px;flex:1 1 auto;justify-content:flex-end}',
+    '.df-acts{display:inline-flex;align-items:center;margin:-9px -10px -9px 0}',
+    '.df-ib{display:inline-flex;align-items:center;justify-content:center;width:40px;height:36px;padding:0;margin:0;border:0;border-radius:8px;background:none;color:var(--text-dim,#9aa3b2);opacity:.72;cursor:pointer;-webkit-tap-highlight-color:transparent}',
+    '.df-ib svg,.df-chip svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}',
+    '.df-chip svg{width:13px;height:13px;stroke-width:2}',
+    '.df-ib.on,.df-chip.on{opacity:1}',
+    '.df-like.on{color:#ff8f80}',
+    '.df-save.on{color:var(--accent,#d4af37)}',
+    '.df-ib.on svg,.df-chip.on svg{fill:currentColor}',
+    '.df-ib:active svg{transform:scale(.86)}',
+    '.df-ib.pop svg,.df-chip.pop svg{animation:dfpop .32s ease}',
+    '@keyframes dfpop{45%{transform:scale(1.34)}}',
+    '.df-foot{margin-left:auto;display:inline-flex;gap:8px}',
+    '.df-chip{display:inline-flex;align-items:center;gap:5px;font-family:inherit;font-size:12px;line-height:inherit;color:var(--text-dim,#9aa3b2);background:var(--panel-2,#1c222d);padding:6px 10px;margin:0;border-radius:6px;border:1px solid var(--border,#262d3a);cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent}',
+    '.df-chip.df-like.on{border-color:rgba(255,143,128,.45)}',
+    '.df-chip.df-save.on{border-color:rgba(212,175,55,.5)}',
+    '@media(max-width:560px){.df-tail{justify-content:space-between}}',
+    '@media(hover:hover){.df-ib:hover{opacity:1}.df-chip:hover{border-color:#445066}.df-entry:hover{border-color:#445066;color:var(--text,#e6e8ec)}}',
+    '.card.df-focus-hit{border-color:#d4af37!important;box-shadow:0 0 0 2px rgba(212,175,55,.7),0 0 28px rgba(212,175,55,.28)!important}'
+  ].join('');
 
   window.dfBuildInject = function (renderTitle) {
-    var css = [
-      '.df-head-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}',
-      '.df-saved-entry{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px;border-radius:999px;border:1px solid rgba(212,175,55,.65);background:rgba(212,175,55,.12);color:#f4d36e;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s}',
-      '.df-saved-entry:hover{background:rgba(212,175,55,.22)}',
-      '.df-saved-entry:active{opacity:.8}',
-      '.df-saved-entry .df-cnt{min-width:19px;height:19px;padding:0 5px;border-radius:999px;background:#d4af37;color:#16140f;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;line-height:1}',
-      '.df-bar{margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,.07);display:flex;flex-wrap:wrap;align-items:center;gap:8px}',
-      '.df-btn{display:inline-flex;align-items:center;gap:5px;min-height:34px;padding:5px 12px;border-radius:999px;border:1px solid var(--border,#262d3a);background:var(--panel-2,#1c222d);color:var(--text-dim,#9aa3b2);font-size:12.5px;line-height:1.2;cursor:pointer;transition:all .14s ease;-webkit-tap-highlight-color:transparent}',
-      '.df-btn:hover{border-color:#445066;color:var(--text,#e6e8ec)}',
-      '.df-btn:active{transform:scale(.96)}',
-      '.df-btn.on-like{background:rgba(235,94,85,.16);border-color:rgba(235,94,85,.62);color:#ff9e96;font-weight:600}',
-      '.df-btn.on-save{background:rgba(212,175,55,.18);border-color:rgba(212,175,55,.78);color:#f4d36e;font-weight:600}',
-      '.df-btn.has-note{border-color:rgba(212,175,55,.45);color:#ebd28a}',
-      '.df-note-view{margin-top:8px;padding:7px 10px;border-radius:8px;background:rgba(212,175,55,.09);border:1px dashed rgba(212,175,55,.35);color:#f0dca4;font-size:12.5px;line-height:1.45;cursor:pointer;white-space:pre-wrap;word-break:break-word}',
-      '.df-note-editor{margin-top:8px;display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:10px;background:#12161e;border:1px solid rgba(212,175,55,.4)}',
-      '.df-note-editor textarea{width:100%;min-height:58px;resize:vertical;padding:8px 10px;border-radius:8px;border:1px solid var(--border,#262d3a);background:var(--panel-2,#1c222d);color:var(--text,#e6e8ec);font-family:inherit;font-size:14px;line-height:1.45;outline:none}',
-      '.df-note-editor textarea:focus{border-color:var(--accent,#d4af37)}',
-      '.df-note-actions{display:flex;gap:8px;justify-content:flex-end;align-items:center}',
-      '.df-note-save{min-height:32px;padding:4px 14px;border-radius:8px;border:1px solid #d4af37;background:#d4af37;color:#1a1410;font-size:12.5px;font-weight:600;cursor:pointer}',
-      '.df-note-cancel{min-height:32px;padding:4px 12px;border-radius:8px;border:1px solid var(--border,#262d3a);background:transparent;color:var(--text-dim,#9aa3b2);font-size:12.5px;cursor:pointer}',
-      '@media(max-width:600px){.df-note-editor textarea{font-size:16px}}',
-      '.card.df-focus-hit{border-color:#d4af37!important;box-shadow:0 0 0 2px rgba(212,175,55,.7),0 0 28px rgba(212,175,55,.28)!important}',
-      'main{padding-bottom:76px!important}'
-    ].join('');
-
-    var js = [
-      '(function(){',
-      'var RENDER_TITLE=' + JSON.stringify(String(renderTitle || 'daily-feed-insights').slice(0, 120)) + ';',
-      'var stateMap={}, counts={total:0,saved:0,liked:0}, targetItem="", focusTimer=null;',
-      'function send(m){try{parent.postMessage(m,"*")}catch(_){}}',
-      'function h32(s,seed){var h=seed>>>0;for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)>>>0;}return ("00000000"+h.toString(16)).slice(-8);}',
-      'function makeKey(seed){return "df_"+h32(seed,2166136261)+h32(seed,3735928559);}',
-      'function normUrl(u){if(!u)return "";var s=String(u).trim().replace(/#.*$/,"");s=s.replace(/^https?:\\/\\/(?:www\\.|mobile\\.)?(?:twitter|x)\\.com\\//i,"https://x.com/");s=s.replace(/[?&](?:s|t|utm_[^=&]+|fbclid|ref)=[^&]*/gi,"").replace(/[?&]+$/,"").replace(/\\?&/,"?").replace(/\\/+$/,"");return s;}',
-      'function cleanBox(el,labelSel){if(!el)return "";var c=el.cloneNode(true);var lb=c.querySelector(labelSel);if(lb)lb.remove();return (c.textContent||"").trim();}',
-      'function directChild(parent,cls){if(!parent)return null;for(var i=0;i<parent.children.length;i++){if(parent.children[i].classList&&parent.children[i].classList.contains(cls))return parent.children[i];}return null;}',
-      'function currentFeedDate(){var sel=document.getElementById("dateSel");if(sel&&/^\\d{4}-\\d{2}-\\d{2}$/.test(sel.value||""))return sel.value;var sb=document.querySelector("#summary b");if(sb&&/^\\d{4}-\\d{2}-\\d{2}$/.test((sb.textContent||"").trim()))return sb.textContent.trim();return "";}',
-      'function extractCard(card){',
-      '  var meta=card.querySelector(".meta");',
-      '  var body=card.querySelector(".body")||card;',
-      '  var src=card.getAttribute("data-src")||"";',
-      '  var srcEl=meta&&meta.querySelector(".badge.src");',
-      '  var srcLabel=srcEl?(srcEl.textContent||"").trim():(src==="twitter"?"推特":(src==="weibo"?"微博":""));',
-      '  var authorEl=meta&&meta.querySelector(".author");',
-      '  var author=authorEl?(authorEl.textContent||"").trim():"";',
-      '  var timeEl=meta&&meta.querySelector(".time");',
-      '  var time=timeEl?(timeEl.textContent||"").trim():"";',
-      '  var unscored=!!(meta&&meta.querySelector(".badge.unscored"));',
-      '  var rawScore=card.getAttribute("data-score");',
-      '  var score=unscored?null:(rawScore!==null&&rawScore!==""?parseInt(rawScore,10):null);',
-      '  var mustRead=card.classList.contains("must")||!!(meta&&meta.querySelector(".badge.mr"));',
-      '  var catEl=meta&&meta.querySelector(".badge.cat");',
-      '  var category=catEl?(catEl.textContent||"").trim():"";',
-      '  var badges=[];',
-      '  if(meta){meta.querySelectorAll(".badge.help,.badge.value,.badge.strat").forEach(function(b){var t=(b.textContent||"").trim();if(t)badges.push(t);});}',
-      '  var textEl=directChild(body,"text");',
-      '  var text=textEl?(textEl.textContent||"").trim():"";',
-      '  var whyEl=directChild(body,"why");',
-      '  var reasonEl=directChild(body,"reason");',
-      '  var btEl=directChild(body,"bt");',
-      '  var gapEl=directChild(body,"gap");',
-      '  var actEl=directChild(body,"act");',
-      '  var linksBox=directChild(body,"links");',
-      '  var mainUrl="", extraLinks=[];',
-      '  if(linksBox){linksBox.querySelectorAll("a[href]").forEach(function(a){var href=a.getAttribute("href")||"";if(!/^https?:\\/\\//i.test(href))return;var lb=(a.textContent||"").trim();if(!mainUrl&&(lb==="原文"||!extraLinks.length)){mainUrl=href;}else if(href!==mainUrl&&extraLinks.length<3){extraLinks.push(href);}});}',
-      '  if(!mainUrl){var vj=body.querySelector("a.vid-jump[href]");if(vj&&/^https?:\\/\\//i.test(vj.getAttribute("href")||""))mainUrl=vj.getAttribute("href");}',
-      '  var nu=normUrl(mainUrl);',
-      '  var seed=nu?("u|"+nu):("t|"+src+"|"+author+"|"+time+"|"+text.slice(0,80));',
-      '  var key=makeKey(seed);',
-      '  return {key:key,snapshot:{feed_date:currentFeedDate(),src:src,src_label:srcLabel,author:author,time:time,score:score,must_read:mustRead,category:category,badges:badges.slice(0,8),text:text.slice(0,2500),why:whyEl?(whyEl.textContent||"").trim().slice(0,300):"",reason:reasonEl?(reasonEl.textContent||"").trim().slice(0,1200):"",breakthrough:cleanBox(btEl,".bt-label").slice(0,800),gap:cleanBox(gapEl,".gap-label").slice(0,800),action:cleanBox(actEl,".act-label").slice(0,600),url:mainUrl,extra_links:extraLinks,render_title:RENDER_TITLE}};',
-      '}',
-      'function ensureHeaderEntry(){',
-      '  var btn=document.getElementById("dfHeadSaved");',
-      '  if(!btn){',
-      '    var h1=document.querySelector("header.app h1");',
-      '    if(!h1||!h1.parentNode)return;',
-      '    var row=document.createElement("div");row.className="df-head-row";',
-      '    h1.parentNode.insertBefore(row,h1);row.appendChild(h1);',
-      '    btn=document.createElement("button");btn.type="button";btn.id="dfHeadSaved";btn.className="df-saved-entry";',
-      '    btn.innerHTML="⭐ 我的赞藏 <span class=\\"df-cnt\\">0</span>";',
-      '    btn.addEventListener("click",function(){send({type:"dfOpenSaved"});});',
-      '    row.appendChild(btn);',
-      '  }',
-      '  var c=btn.querySelector(".df-cnt");if(c)c.textContent=String(counts.total||0);',
-      '}',
-      'function paintCard(card){',
-      '  var key=card.dataset.dfKey;if(!key)return;',
-      '  var st=stateMap[key]||{};',
-      '  var liked=!!st.liked, saved=!!st.saved, note=st.note||"";',
-      '  var likeBtn=card.querySelector(".df-like"), saveBtn=card.querySelector(".df-save"), noteBtn=card.querySelector(".df-note-btn");',
-      '  if(likeBtn){likeBtn.classList.toggle("on-like",liked);likeBtn.textContent=liked?"👍 已赞":"👍 点赞";likeBtn.setAttribute("aria-pressed",liked?"true":"false");}',
-      '  if(saveBtn){saveBtn.classList.toggle("on-save",saved);saveBtn.textContent=saved?"⭐ 已藏":"⭐ 收藏";saveBtn.setAttribute("aria-pressed",saved?"true":"false");}',
-      '  if(noteBtn){noteBtn.hidden=!(liked||saved||note);noteBtn.classList.toggle("has-note",!!note);noteBtn.textContent=note?"📝 改备注":"✎ 备注";}',
-      '  var bar=card.querySelector(".df-bar");if(!bar)return;',
-      '  var nv=card.querySelector(".df-note-view");',
-      '  if(note){',
-      '    if(!nv){nv=document.createElement("div");nv.className="df-note-view";nv.title="点击编辑备注";bar.parentNode.insertBefore(nv,bar.nextSibling);}',
-      '    nv.textContent="📝 "+note;',
-      '  }else if(nv){nv.remove();}',
-      '}',
-      'function openNoteEditor(card){',
-      '  var existing=card.querySelector(".df-note-editor");',
-      '  if(existing){var t0=existing.querySelector("textarea");if(t0)t0.focus();return;}',
-      '  var key=card.dataset.dfKey;var st=stateMap[key]||{};',
-      '  var box=document.createElement("div");box.className="df-note-editor";',
-      '  var ta=document.createElement("textarea");ta.maxLength=500;ta.placeholder="写一句备注或标签，方便以后一搜就找到…";ta.value=st.note||"";',
-      '  var act=document.createElement("div");act.className="df-note-actions";',
-      '  var bCancel=document.createElement("button");bCancel.type="button";bCancel.className="df-note-cancel";bCancel.textContent="取消";',
-      '  var bSave=document.createElement("button");bSave.type="button";bSave.className="df-note-save";bSave.textContent="保存备注";',
-      '  act.appendChild(bCancel);act.appendChild(bSave);box.appendChild(ta);box.appendChild(act);',
-      '  var anchor=card.querySelector(".df-note-view")||card.querySelector(".df-bar");',
-      '  if(anchor&&anchor.parentNode)anchor.parentNode.insertBefore(box,anchor.nextSibling);',
-      '  ta.focus();',
-      '  ta.addEventListener("keydown",function(ev){if(ev.key==="Escape"){box.remove();}else if(ev.key==="Enter"&&!ev.shiftKey){ev.preventDefault();bSave.click();}});',
-      '}',
-      'function maybeFocusCard(card){',
-      '  if(!targetItem||card.dataset.dfKey!==targetItem)return;',
-      '  targetItem="";',
-      '  if(card.classList.contains("collapsed")){card.classList.remove("collapsed");var tg=card.querySelector(".toggle");if(tg)tg.remove();}',
-      '  card.classList.add("df-focus-hit");',
-      '  setTimeout(function(){',
-      '    var rect=card.getBoundingClientRect();',
-      '    var y=Math.max(0,Math.round(rect.top+(window.scrollY||0)-20));',
-      '    send({type:"scrollTo",y:y});',
-      '    send({type:"dfFocusDone"});',
-      '  },180);',
-      '  if(focusTimer)clearTimeout(focusTimer);',
-      '  focusTimer=setTimeout(function(){card.classList.remove("df-focus-hit");},3200);',
-      '}',
-      'function enhanceList(){',
-      '  ensureHeaderEntry();',
-      '  var list=document.getElementById("list");if(!list)return;',
-      '  var cards=list.querySelectorAll("article.card");',
-      '  cards.forEach(function(card){',
-      '    if(!card.dataset.dfKey){',
-      '      var info=extractCard(card);',
-      '      card.dataset.dfKey=info.key;',
-      '      var host=card.querySelector(".body")||card;',
-      '      if(!host.querySelector(".df-bar")){',
-      '        var bar=document.createElement("div");bar.className="df-bar";',
-      '        bar.innerHTML="<button type=\\"button\\" class=\\"df-btn df-like\\" data-act=\\"like\\">👍 点赞</button><button type=\\"button\\" class=\\"df-btn df-save\\" data-act=\\"save\\">⭐ 收藏</button><button type=\\"button\\" class=\\"df-btn df-note-btn\\" data-act=\\"note\\" hidden>✎ 备注</button>";',
-      '        host.appendChild(bar);',
-      '      }',
-      '    }',
-      '    paintCard(card);',
-      '    maybeFocusCard(card);',
-      '  });',
-      '}',
-      'function bindEvents(){',
-      '  var list=document.getElementById("list");if(!list||list.dataset.dfBound)return;',
-      '  list.dataset.dfBound="1";',
-      '  list.addEventListener("click",function(e){',
-      '    var t=e.target;',
-      '    var btn=t&&t.closest&&t.closest(".df-btn,.df-note-view,.df-note-save,.df-note-cancel");',
-      '    if(!btn)return;',
-      '    var card=btn.closest("article.card");if(!card)return;',
-      '    e.stopPropagation();',
-      '    if(btn.classList.contains("df-note-cancel")){var ed=btn.closest(".df-note-editor");if(ed)ed.remove();return;}',
-      '    if(btn.classList.contains("df-note-save")){',
-      '      var ed2=btn.closest(".df-note-editor");var ta=ed2&&ed2.querySelector("textarea");',
-      '      var info=extractCard(card);',
-      '      send({type:"dfNote",item_key:card.dataset.dfKey||info.key,note:ta?ta.value:"",snapshot:info.snapshot});',
-      '      if(ed2)ed2.remove();',
-      '      return;',
-      '    }',
-      '    if(btn.classList.contains("df-note-view")||btn.getAttribute("data-act")==="note"){openNoteEditor(card);return;}',
-      '    var act=btn.getAttribute("data-act");',
-      '    if(act==="like"||act==="save"){',
-      '      var info2=extractCard(card);',
-      '      var key=card.dataset.dfKey||info2.key;',
-      '      var cur=stateMap[key]||{};',
-      '      var field=act==="like"?"liked":"saved";',
-      '      send({type:"dfToggle",item_key:key,field:field,value:!cur[field],snapshot:info2.snapshot});',
-      '    }',
-      '  },true);',
-      '  if(window.MutationObserver){',
-      '    var pending=false;',
-      '    new MutationObserver(function(){',
-      '      if(pending)return;pending=true;',
-      '      Promise.resolve().then(function(){pending=false;enhanceList();});',
-      '    }).observe(list,{childList:true});',
-      '  }',
-      '}',
-      'window.addEventListener("message",function(e){',
-      '  var d=e.data||{};',
-      '  if(d.type==="dfState"){',
-      '    stateMap=d.map||{};counts=d.counts||{total:0,saved:0,liked:0};',
-      '    if(d.targetItem)targetItem=d.targetItem;',
-      '    enhanceList();',
-      '  }',
-      '});',
-      'function boot(){ensureHeaderEntry();bindEvents();enhanceList();send({type:"dfReady"});}',
-      'if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot();',
-      '})();'
-    ].join('');
-
-    return '<style id="df-react-style">' + css + '</style><script>' + js + '<' + '/script>';
+    // 标题里的尖括号和美元符号转成 \u 写法：前者会提前关掉 script 标签，后者在 String.replace 的替换串里是占位符
+    var cfg = JSON.stringify({ title: String(renderTitle || '').slice(0, 120) })
+      .replace(/</g, '\\u003c').replace(/\$/g, '\\u0024');
+    return '<style id="df-react-style">' + DF_CSS + '</style><script>(' + dfFrameMain.toString() + ')(' + cfg + ');<' + '/script>';
   };
 
   loadCache();
@@ -965,7 +962,6 @@ async function loadPage(attempt) {
     document.getElementById('loading').style.display = 'none';
     document.getElementById('error').style.display = 'none';
     if (window.rcShowFab) window.rcShowFab();
-    if (window.dfShowFab) window.dfShowFab();
 
   } catch (e) {
     if (attempt < MAX_RETRIES) {
