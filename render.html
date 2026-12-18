@@ -579,30 +579,32 @@ window.addEventListener('hashchange', function() {
     }
     if (d.type === 'dfToggle') {
       var k = String(d.item_key || '');
-      var field = d.field === 'saved' ? 'saved' : (d.field === 'liked' ? 'liked' : '');
+      var field = (d.field === 'saved' || d.field === 'liked' || d.field === 'disliked') ? d.field : '';
       if (!k || !field) return;
       var val = !!d.value;
       var snap = d.snapshot || null;
       enqueue(k, function () {
         var prevEntry = dfMap[k] ? Object.assign({}, dfMap[k]) : null;
-        var nextEntry = Object.assign({ liked: false, saved: false, note: '', liked_at: 0, saved_at: 0, updated_at: Date.now() }, prevEntry || {});
+        var nextEntry = Object.assign({ liked: false, saved: false, disliked: false, note: '', liked_at: 0, saved_at: 0, disliked_at: 0, updated_at: Date.now() }, prevEntry || {});
         nextEntry[field] = val;
+        if (val && field === 'liked') nextEntry.disliked = false;        // 赞和不喜欢只留后点的那个（云端同一条规矩）
+        if (val && field === 'disliked') nextEntry.liked = false;
         nextEntry.updated_at = Date.now();
-        if (!nextEntry.liked && !nextEntry.saved) delete dfMap[k];
+        if (!nextEntry.liked && !nextEntry.saved && !nextEntry.disliked) delete dfMap[k];
         else dfMap[k] = nextEntry;
         commit(sourceWin);                    // 先变样，再去存
         return postReaction({ action: 'toggle', feed_id: id, item_key: k, field: field, value: val, snapshot: snap })
           .then(function (res) {
             if (!res || !res.success) throw new Error((res && res.error) || 'failed');
             if (res.removed) delete dfMap[k];
-            else if (res.item) dfMap[k] = { liked: !!res.item.liked, saved: !!res.item.saved, note: res.item.note || '', liked_at: res.item.liked_at || 0, saved_at: res.item.saved_at || 0, updated_at: res.item.updated_at || Date.now() };
+            else if (res.item) dfMap[k] = { liked: !!res.item.liked, saved: !!res.item.saved, disliked: !!res.item.disliked, note: res.item.note || '', liked_at: res.item.liked_at || 0, saved_at: res.item.saved_at || 0, disliked_at: res.item.disliked_at || 0, updated_at: res.item.updated_at || Date.now() };
             commit(sourceWin);
           })
           .catch(function () {
             if (prevEntry) dfMap[k] = prevEntry;
             else delete dfMap[k];
             commit(sourceWin);
-            showToast(field === 'saved' ? '收藏没存上，已恢复原样' : '点赞没存上，已恢复原样');
+            showToast(field === 'saved' ? '收藏没存上，已恢复原样' : (field === 'disliked' ? '不喜欢没存上，已恢复原样' : '点赞没存上，已恢复原样'));
           });
       });
     }
@@ -615,6 +617,7 @@ window.addEventListener('hashchange', function() {
     var LONG_PX = 560;      // 卡片高过这个数（大约半屏多）才在底部再放一对按钮
     var IC_LIKE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3z"/><path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg>';
     var IC_SAVE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>';
+    var IC_NOPE = '<svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(180 12 12)"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3z"/><path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></g></svg>';
     var stateMap = {}, counts = { total: 0, saved: 0, liked: 0 }, targetItem = '', focusTimer = null;
 
     function send(m) { try { parent.postMessage(m, '*'); } catch (_) {} }
@@ -724,8 +727,9 @@ window.addEventListener('hashchange', function() {
       if (timeEl) { meta.insertBefore(tail, timeEl); tail.appendChild(timeEl); } else { meta.appendChild(tail); }
       var acts = document.createElement('span'); acts.className = 'df-acts';
       var lb = mkBtn('like', 'df-ib'); lb.innerHTML = IC_LIKE;
+      var nb = mkBtn('nope', 'df-ib'); nb.innerHTML = IC_NOPE;
       var sb = mkBtn('save', 'df-ib'); sb.innerHTML = IC_SAVE;
-      acts.appendChild(lb); acts.appendChild(sb); tail.appendChild(acts);
+      acts.appendChild(lb); acts.appendChild(nb); acts.appendChild(sb); tail.appendChild(acts);
     }
     // 底部那一对：只给长卡，和「原文」同一行、同一个样子
     function mountFoot(card) {
@@ -734,21 +738,22 @@ window.addEventListener('hashchange', function() {
       var links = directChild(body, 'links');
       if (!links) { links = document.createElement('div'); links.className = 'links'; body.appendChild(links); }
       var foot = document.createElement('span'); foot.className = 'df-foot';
-      foot.appendChild(mkBtn('like', 'df-chip')); foot.appendChild(mkBtn('save', 'df-chip'));
+      foot.appendChild(mkBtn('like', 'df-chip')); foot.appendChild(mkBtn('nope', 'df-chip')); foot.appendChild(mkBtn('save', 'df-chip'));
       links.appendChild(foot);
     }
     function paintCard(card) {
       var key = card.dataset.dfKey; if (!key) return;
       var st = stateMap[key] || {};
-      card.querySelectorAll('.df-like,.df-save').forEach(function (b) {
-        var isLike = b.classList.contains('df-like');
-        var on = isLike ? !!st.liked : !!st.saved;
+      card.classList.toggle('df-noped', !!st.disliked);      // 点了不喜欢：整张卡淡下去，按钮还在、再点一下恢复
+      card.querySelectorAll('.df-like,.df-save,.df-nope').forEach(function (b) {
+        var isLike = b.classList.contains('df-like'), isNope = b.classList.contains('df-nope');
+        var on = isLike ? !!st.liked : (isNope ? !!st.disliked : !!st.saved);
         b.classList.toggle('on', on);
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
-        b.setAttribute('aria-label', isLike ? (on ? '已赞，点一下取消' : '点赞') : (on ? '已收藏，点一下取消' : '收藏'));
+        b.setAttribute('aria-label', isLike ? (on ? '已赞，点一下取消' : '点赞') : (isNope ? (on ? '已标不喜欢，点一下取消' : '不喜欢') : (on ? '已收藏，点一下取消' : '收藏')));
         if (b.classList.contains('df-chip')) {
-          var want = isLike ? (on ? '已赞' : '赞') : (on ? '已收藏' : '收藏');
-          if (b.getAttribute('data-lb') !== want) { b.setAttribute('data-lb', want); b.innerHTML = (isLike ? IC_LIKE : IC_SAVE) + '<span>' + want + '</span>'; }
+          var want = isLike ? (on ? '已赞' : '赞') : (isNope ? (on ? '已标不喜欢' : '不喜欢') : (on ? '已收藏' : '收藏'));
+          if (b.getAttribute('data-lb') !== want) { b.setAttribute('data-lb', want); b.innerHTML = (isLike ? IC_LIKE : (isNope ? IC_NOPE : IC_SAVE)) + '<span>' + want + '</span>'; }
         }
       });
     }
@@ -814,7 +819,8 @@ window.addEventListener('hashchange', function() {
         var info = extractCard(card);
         var key = card.dataset.dfKey || info.key;
         var cur = stateMap[key] || {};
-        var field = btn.getAttribute('data-act') === 'like' ? 'liked' : 'saved';
+        var act = btn.getAttribute('data-act');
+        var field = act === 'like' ? 'liked' : (act === 'nope' ? 'disliked' : 'saved');
         btn.classList.add('pop'); setTimeout(function () { btn.classList.remove('pop'); }, 340);
         send({ type: 'dfToggle', item_key: key, field: field, value: !cur[field], snapshot: info.snapshot });
       }, true);
@@ -853,6 +859,9 @@ window.addEventListener('hashchange', function() {
     '.df-ib.on,.df-chip.on{opacity:1}',
     '.df-like.on{color:#ff8f80}',
     '.df-save.on{color:var(--accent,#d4af37)}',
+    '.df-nope.on{color:#8fa3bf}',
+    '.card.df-noped>:not(.meta){opacity:.42}',
+    '.card.df-noped>.meta>:not(.df-tail){opacity:.42}',
     '.df-ib.on svg,.df-chip.on svg{fill:currentColor}',
     '.df-ib:active svg{transform:scale(.86)}',
     '.df-ib.pop svg,.df-chip.pop svg{animation:dfpop .32s ease}',
@@ -861,6 +870,7 @@ window.addEventListener('hashchange', function() {
     '.df-chip{display:inline-flex;align-items:center;gap:5px;font-family:inherit;font-size:12px;line-height:inherit;color:var(--text-dim,#9aa3b2);background:var(--panel-2,#1c222d);padding:6px 10px;margin:0;border-radius:6px;border:1px solid var(--border,#262d3a);cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent}',
     '.df-chip.df-like.on{border-color:rgba(255,143,128,.45)}',
     '.df-chip.df-save.on{border-color:rgba(212,175,55,.5)}',
+    '.df-chip.df-nope.on{border-color:rgba(143,163,191,.5)}',
     '@media(max-width:560px){.df-tail{justify-content:space-between}}',
     '@media(hover:hover){.df-ib:hover{opacity:1}.df-chip:hover{border-color:#445066}.df-entry:hover{border-color:#445066;color:var(--text,#e6e8ec)}}',
     '.card.df-focus-hit{border-color:#d4af37!important;box-shadow:0 0 0 2px rgba(212,175,55,.7),0 0 28px rgba(212,175,55,.28)!important}'

@@ -1,6 +1,6 @@
 import cloud from '@lafjs/cloud'
 
-// 每日情报流（daily-feed-insights-*）点赞 / 收藏 / 备注云端同步接口（2026-12-07）
+// 每日情报流（daily-feed-insights-*）点赞 / 收藏 / 不喜欢 / 备注云端同步接口（2026-12-07；不喜欢 2026-12-19）
 // 安全模型：
 //   - 私有情报流的 render_id（daily-feed-insights-<随机后缀>）本身即 80-bit 链接密钥（capability URL），
 //     公网源码零硬编码 secret；
@@ -15,6 +15,11 @@ const MISS_PER_HOUR_IP = 20
 const WRITES_PER_MIN_IP = 60
 const MAX_ITEMS_PER_FEED = 5000
 const VALID_FEED_TTL_MS = 5 * 60 * 1000
+// 2026-12-19 加「不喜欢」（disliked / disliked_at）。一条记录留不留，从「赞或藏」放宽成「赞、藏、不喜欢任一」：
+// 只点了不喜欢的也要留得住、查得出。赞和不喜欢互斥（后点的算数），收藏独立。
+// 计数里的 total 仍只数赞或藏的（页头「赞和收藏 N」和查看页的口径不变），不喜欢单列一格。
+const FAV = [{ liked: true }, { saved: true }]
+const KEEP = [...FAV, { disliked: true }]
 
 const _missTracker: Map<string, number[]> = (cloud as any)._dfMissTracker || new Map()
 ;(cloud as any)._dfMissTracker = _missTracker
@@ -143,18 +148,26 @@ function cleanSnapshot(raw: any): Record<string, any> | null {
   return Object.keys(out).length ? out : null
 }
 
-async function computeCounts(feedId: string): Promise<{ total: number; saved: number; liked: number }> {
-  const rows = await mdb.collection(COL)
-    .find({ feed_id: feedId, $or: [{ liked: true }, { saved: true }] }, { projection: { liked: 1, saved: 1 } })
-    .limit(MAX_ITEMS_PER_FEED)
-    .toArray()
+function tally(rows: any[]): { total: number; saved: number; liked: number; disliked: number } {
+  let total = 0
   let saved = 0
   let liked = 0
+  let disliked = 0
   for (const r of rows) {
+    if (r.saved || r.liked) total++
     if (r.saved) saved++
     if (r.liked) liked++
+    if (r.disliked) disliked++
   }
-  return { total: rows.length, saved, liked }
+  return { total, saved, liked, disliked }
+}
+
+async function computeCounts(feedId: string): Promise<{ total: number; saved: number; liked: number; disliked: number }> {
+  const rows = await mdb.collection(COL)
+    .find({ feed_id: feedId, $or: KEEP }, { projection: { liked: 1, saved: 1, disliked: 1 } })
+    .limit(MAX_ITEMS_PER_FEED)
+    .toArray()
+  return tally(rows)
 }
 
 function shapeItem(doc: any) {
@@ -162,8 +175,10 @@ function shapeItem(doc: any) {
     item_key: doc.item_key,
     liked: !!doc.liked,
     saved: !!doc.saved,
+    disliked: !!doc.disliked,
     liked_at: Number(doc.liked_at) || 0,
     saved_at: Number(doc.saved_at) || 0,
+    disliked_at: Number(doc.disliked_at) || 0,
     note: typeof doc.note === 'string' ? doc.note : '',
     snapshot: doc.snapshot || {},
     created_at: Number(doc.created_at) || 0,
@@ -210,36 +225,37 @@ export default async function (ctx: FunctionContext) {
       if (mode === 'map') {
         const docs = await col
           .find(
-            { feed_id: feedId, $or: [{ liked: true }, { saved: true }] },
-            { projection: { item_key: 1, liked: 1, saved: 1, liked_at: 1, saved_at: 1, note: 1, updated_at: 1 } }
+            { feed_id: feedId, $or: KEEP },
+            { projection: { item_key: 1, liked: 1, saved: 1, disliked: 1, liked_at: 1, saved_at: 1, disliked_at: 1, note: 1, updated_at: 1 } }
           )
           .limit(MAX_ITEMS_PER_FEED)
           .toArray()
         const map: Record<string, any> = {}
-        let saved = 0
-        let liked = 0
         for (const d of docs) {
-          if (d.saved) saved++
-          if (d.liked) liked++
           map[d.item_key] = {
             liked: !!d.liked,
             saved: !!d.saved,
+            disliked: !!d.disliked,
             liked_at: Number(d.liked_at) || 0,
             saved_at: Number(d.saved_at) || 0,
+            disliked_at: Number(d.disliked_at) || 0,
             note: typeof d.note === 'string' ? d.note : '',
             updated_at: Number(d.updated_at) || 0,
           }
         }
         return {
           success: true,
-          counts: { total: docs.length, saved, liked },
+          counts: tally(docs),
           map,
           server_time: now,
         }
       }
 
+      // 默认（all / saved / liked）照旧只出赞或藏的：查看页「赞和收藏」不该冒出只点了不喜欢的。
+      // 要不喜欢的另说：filter=disliked 只出不喜欢的，filter=any 三样都出（排序那边回看他的全部动作用）。
+      const cond = filter === 'disliked' ? [{ disliked: true }] : (filter === 'any' ? KEEP : FAV)
       const allDocs = await col
-        .find({ feed_id: feedId, $or: [{ liked: true }, { saved: true }] })
+        .find({ feed_id: feedId, $or: cond })
         .sort({ updated_at: -1 })
         .limit(limit)
         .toArray()
@@ -287,39 +303,52 @@ export default async function (ctx: FunctionContext) {
 
     let nextLiked = !!(existing && existing.liked)
     let nextSaved = !!(existing && existing.saved)
+    let nextDisliked = !!(existing && existing.disliked)
     let nextNote = existing && typeof existing.note === 'string' ? existing.note : ''
 
     if (action === 'toggle') {
       const field = String(b.field || '').trim()
-      if (field !== 'liked' && field !== 'saved') {
+      if (field !== 'liked' && field !== 'saved' && field !== 'disliked') {
         setStatus(ctx, 400)
         return { success: false, error: 'bad_field' }
       }
       const val = Boolean(b.value)
-      if (field === 'liked') nextLiked = val
-      else nextSaved = val
+      if (field === 'liked') {
+        nextLiked = val
+        if (val) nextDisliked = false
+      } else if (field === 'disliked') {
+        nextDisliked = val
+        if (val) nextLiked = false
+      } else nextSaved = val
     } else if (action === 'note') {
       nextNote = cleanStr(b.note, 500)
       if (!nextLiked && !nextSaved && nextNote) {
         nextSaved = true
       }
     } else if (action === 'set') {
-      if (typeof b.liked === 'boolean') nextLiked = b.liked
+      if (typeof b.liked === 'boolean') {
+        nextLiked = b.liked
+        if (b.liked) nextDisliked = false
+      }
       if (typeof b.saved === 'boolean') nextSaved = b.saved
+      if (typeof b.disliked === 'boolean') {       // 同一包里两样都给了真：不喜欢算数
+        nextDisliked = b.disliked
+        if (b.disliked) nextLiked = false
+      }
       if (typeof b.note === 'string') nextNote = cleanStr(b.note, 500)
     } else {
       setStatus(ctx, 400)
       return { success: false, error: 'bad_action' }
     }
 
-    if (!nextLiked && !nextSaved) {
+    if (!nextLiked && !nextSaved && !nextDisliked) {
       await col.deleteOne({ feed_id: feedId, item_key: itemKey })
       const counts = await computeCounts(feedId)
       return {
         success: true,
         removed: true,
         item_key: itemKey,
-        item: { item_key: itemKey, liked: false, saved: false, liked_at: 0, saved_at: 0, note: '', updated_at: now },
+        item: { item_key: itemKey, liked: false, saved: false, disliked: false, liked_at: 0, saved_at: 0, disliked_at: 0, note: '', updated_at: now },
         counts,
         server_time: now,
       }
@@ -327,14 +356,17 @@ export default async function (ctx: FunctionContext) {
 
     const nextLikedAt = nextLiked ? (existing && existing.liked && existing.liked_at ? Number(existing.liked_at) : now) : 0
     const nextSavedAt = nextSaved ? (existing && existing.saved && existing.saved_at ? Number(existing.saved_at) : now) : 0
+    const nextDislikedAt = nextDisliked ? (existing && existing.disliked && existing.disliked_at ? Number(existing.disliked_at) : now) : 0
     const incomingSnap = cleanSnapshot(b.snapshot)
     const mergedSnap = Object.assign({}, (existing && existing.snapshot) || {}, incomingSnap || {})
 
     const docSet = {
       liked: nextLiked,
       saved: nextSaved,
+      disliked: nextDisliked,
       liked_at: nextLikedAt,
       saved_at: nextSavedAt,
+      disliked_at: nextDislikedAt,
       note: nextNote,
       snapshot: mergedSnap,
       updated_at: now,
