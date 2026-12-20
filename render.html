@@ -368,6 +368,20 @@ window.addEventListener('message', function(e) {
       if (d.value) localStorage.setItem(d.key, d.value);
       else localStorage.removeItem(d.key);
     } catch(err) {}
+  } else if (d.type === 'rcSubmit' && typeof d.text === 'string') {
+    // 内容页自带的表单（打钩 / 填空）提交进留言回路 → 本机 poller 投 inbox（1220 owner：
+    // 「搞个动态网页让灏生填和打钩选择然后提交给你处理」）。沙箱 iframe 碰不到 fetch 目标域，父层代发，
+    // 结果用 rcResult 回给内容页。不看 ?comment=1：那个开关只管留言按钮，页面自己放了提交按钮就是要收；
+    // 限频、限量、限 2000 字照旧由服务端守。
+    var rcSrc = e.source, rcText = d.text.trim();
+    var rcNick = typeof d.nick === 'string' ? d.nick.trim().slice(0, 40) : '';
+    var rcBack = function (ok, err) { try { rcSrc.postMessage({ type: 'rcResult', ok: ok, error: err || '' }, '*'); } catch (_) {} };
+    if (!id || !rcText || rcText.length > 2000) { rcBack(false, 'bad_text'); return; }
+    fetch(API + '/render_comment', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ render_id: id, text: rcText, nick: rcNick }) })
+      .then(function (r) { return r.json(); })
+      .then(function (r) { rcBack(!!(r && r.success), r && r.error); })
+      .catch(function () { rcBack(false, 'network'); });
   } else if (IS_DAILY_FEED && window.dfHandleMsg && typeof d.type === 'string' && d.type.indexOf('df') === 0) {
     window.dfHandleMsg(d, e.source);
   }
