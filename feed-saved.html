@@ -300,6 +300,22 @@ main {
 .ib:active svg { transform: scale(.86); }
 @media (max-width: 560px) { .tail { justify-content: space-between; } }
 
+.card-tt {
+  margin: 0;
+  font-size: 16.5px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.card-gs {
+  margin-top: 4px;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--text);
+  opacity: .82;
+  overflow-wrap: anywhere;
+}
 .card-text {
   font-size: 14.5px;
   color: var(--text);
@@ -750,7 +766,7 @@ details.deep summary {
       if (state.date !== 'all' && (sn.feed_date || '') !== state.date) return false;
       if (q) {
         var hay = [
-          sn.author, sn.text, sn.why, sn.reason, sn.breakthrough, sn.gap, sn.action,
+          sn.author, sn.title, sn.gist, sn.text, sn.why, sn.reason, sn.breakthrough, sn.gap, sn.action,
           sn.category, sn.feed_date, sn.src_label, sn.url, it.note,
           (sn.badges || []).join(' ')
         ].join(' ').toLowerCase();
@@ -835,9 +851,10 @@ details.deep summary {
     }).join('');
 
     var fullText = sn.text || '';
-    var isLong = fullText.length > 260;
     var isExp = !!state.expanded[k];
-    var shownText = (isLong && !isExp) ? (fullText.slice(0, 260) + '…') : fullText;
+    var keep = sn.title ? 0 : 260;                       // 有标题的：正文先收着，标题和一句话够认出是哪条
+    var isLong = fullText.length > keep;
+    var shownText = (isLong && !isExp) ? (keep ? fullText.slice(0, keep) + '…' : '') : fullText;
 
     var deepParts = [];
     if (sn.breakthrough) deepParts.push('<div class="bt"><span class="tag-lb">⚡ 凭什么高分</span>' + esc(sn.breakthrough) + '</div>');
@@ -881,6 +898,8 @@ details.deep summary {
       + '<span class="tail"><span class="time">' + esc(sn.time || '') + '</span>'
       + '<span class="acts">' + ib('like', !!it.liked) + ib('save', !!it.saved) + '</span></span>'
       + '</div>'
+      + (sn.title ? '<h3 class="card-tt">' + esc(sn.title) + '</h3>' : '')
+      + (sn.gist ? '<div class="card-gs">' + esc(sn.gist) + '</div>' : '')
       + (shownText ? '<div class="card-text">' + esc(shownText) + '</div>' : '')
       + (isLong ? '<button class="more-btn" type="button" data-act="expand" data-key="' + esc(k) + '">' + (isExp ? '收起全文' : '展开全文') + '</button>' : '')
       + (sn.why ? '<div class="why">' + esc(sn.why) + '</div>' : '')
@@ -1101,7 +1120,7 @@ details.deep summary {
     rows.forEach(function (it, i) {
       var sn = it.snapshot || {};
       var flags = [it.saved ? '收藏' : '', it.liked ? '点赞' : ''].filter(Boolean).join(' / ');
-      lines.push('## ' + (i + 1) + '. ' + (sn.author || '情报') + (sn.feed_date ? '（' + sn.feed_date + '）' : '') + ' · ' + flags);
+      lines.push('## ' + (i + 1) + '. ' + (sn.title ? sn.title + ' · ' : '') + (sn.author || '情报') + (sn.feed_date ? '（' + sn.feed_date + '）' : '') + ' · ' + flags);
       if (sn.score != null) lines.push('- 评分：' + sn.score + (sn.must_read ? '（必读）' : '') + (sn.category ? ' · 分类：' + sn.category : ''));
       if (it.note) lines.push('- 我的备注：' + it.note);
       if (sn.text) lines.push('\n' + sn.text + '\n');

@@ -125,6 +125,10 @@ function cleanSnapshot(raw: any): Record<string, any> | null {
     const badges = raw.badges.map((x: any) => cleanStr(String(x || ''), 48)).filter(Boolean).slice(0, 8)
     if (badges.length) out.badges = badges
   }
+  const title = cleanStr(raw.title, 120)
+  if (title) out.title = title
+  const gist = cleanStr(raw.gist, 300)
+  if (gist) out.gist = gist
   const text = cleanStr(raw.text, 2500)
   if (text) out.text = text
   const why = cleanStr(raw.why, 300)

@@ -734,6 +734,7 @@ window.addEventListener('hashchange', function() {
       if (sb && /^\d{4}-\d{2}-\d{2}$/.test((sb.textContent || '').trim())) return sb.textContent.trim();
       return '';
     }
+    function headText(card, sel, n) { var e = card.querySelector('.hd ' + sel); return e ? (e.textContent || '').trim().slice(0, n) : ''; }
     function extractCard(card) {
       var meta = card.querySelector('.meta');
       var body = card.querySelector('.body') || card;
@@ -781,7 +782,7 @@ window.addEventListener('hashchange', function() {
         reason: reasonEl ? (reasonEl.textContent || '').trim().slice(0, 1200) : '',
         breakthrough: cleanBox(btEl, '.bt-label').slice(0, 800), gap: cleanBox(gapEl, '.gap-label').slice(0, 800),
         action: cleanBox(actEl, '.act-label').slice(0, 600), url: mainUrl, extra_links: extraLinks, render_title: RENDER_TITLE,
-        title: (function () { var t = card.querySelector('.hd .tt'); return t ? (t.textContent || '').trim().slice(0, 120) : ''; })() } };
+        title: headText(card, '.tt', 120), gist: headText(card, '.gs', 300) } };
     }
     // ── 键到此为止 ──
 
