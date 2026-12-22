@@ -234,6 +234,16 @@ function pBeginRestore(why) {
   if (pTarget <= 0) { pNote('no saved position'); return; }
   pTryRestore(why);
 }
+// 每日情报流一页里装着很多期：滚动位置按期分开记（1223）。换期时先把上一期停在哪落盘，再去接这一期的；没读过的从头看
+function pSwitchKey(k) {
+  if (k === SCROLL_KEY) return;
+  if (pUserTouched) pFlushScroll();
+  if (pSaveTimer) { clearTimeout(pSaveTimer); pSaveTimer = null; }
+  SCROLL_KEY = k; pUserTouched = false; pTries = 0; pShrinkUntil = 0; pShrinkFrom = 0;
+  try { pTarget = parseInt(localStorage.getItem(k) || '0', 10) || 0; } catch(_) { pTarget = 0; }
+  if (pTarget > 0) pTryRestore('switch');
+  else window.scrollTo(0, 0);
+}
 // 高度变化是唯一可靠的「内容到位」信号：异步 fetch → 渲染 → 图片回填，每一步都可能改高度
 if (window.ResizeObserver) {
   try {
@@ -356,10 +366,9 @@ window.addEventListener('message', function(e) {
   } else if (d.type === 'getStorage' && typeof d.key === 'string') {
     // sandboxed iframe 没 same-origin，自身 localStorage 抛 SecurityError；走 parent 代存
     try {
-      var v = (IS_DAILY_FEED && d.key === 'dfa_lastDate' && dfTargetDate && !dfDateConsumed)
-        ? (dfDateConsumed = true, dfTargetDate)
-        : localStorage.getItem(d.key);
-      e.source.postMessage({ type: 'storage', key: d.key, value: v || '' }, '*');
+      var asked = IS_DAILY_FEED && d.key === 'dfa_lastDate' && !!dfTargetDate && !dfDateConsumed;   // 链接里点名要哪一期
+      var v = asked ? (dfDateConsumed = true, dfTargetDate) : localStorage.getItem(d.key);
+      e.source.postMessage({ type: 'storage', key: d.key, value: v || '', asked: asked }, '*');
     } catch(err) {
       e.source.postMessage({ type: 'storage', key: d.key, value: '' }, '*');
     }
@@ -534,6 +543,7 @@ window.addEventListener('hashchange', function() {
     var now = Date.now();
     if (!force && now - lastSyncAt < 2000) return;
     lastSyncAt = now;
+    syncAsks();
     fetchWithTimeout(API + '/feed_reactions?feed_id=' + encodeURIComponent(id) + '&mode=map', FETCH_TIMEOUT)
       .then(function (r) { return r.json(); })
       .then(function (d) {
@@ -544,6 +554,56 @@ window.addEventListener('hashchange', function() {
         pushToFrame();
       })
       .catch(function () {});
+  }
+
+  // ── 问龙虾（1223）：条目上点一下就能提问 ──
+  // 走现成的留言回路（render_comment → 本机轮询）；头一行带条目的键，答复回来凭它挂回那一条。
+  var ASK_HEAD = /^#情报流提问 (df_[0-9a-f]{16})\n/;
+  var ASK_KEY = 'df_asks_' + id;
+  var dfAsks = {};
+  try { dfAsks = JSON.parse(localStorage.getItem(ASK_KEY) || '{}') || {}; } catch (_) { dfAsks = {}; }
+  function keepAsks() { try { localStorage.setItem(ASK_KEY, JSON.stringify(dfAsks)); } catch (_) {} }
+  function pushAsks(targetWin) {
+    var fr = document.getElementById('render-frame');
+    var win = targetWin || (fr && fr.contentWindow);
+    if (!win) return;
+    try { win.postMessage({ type: 'dfAsks', map: dfAsks }, '*'); } catch (_) {}
+  }
+  function syncAsks() {
+    fetchWithTimeout(API + '/render_comments?id=' + encodeURIComponent(id), FETCH_TIMEOUT)
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d || !d.success) return;
+        var m = {};
+        (d.comments || []).forEach(function (c) {
+          var h = ASK_HEAD.exec(c.text || ''); if (!h) return;
+          var q = /\n问：([^\n]*)/.exec(c.text);
+          (m[h[1]] = m[h[1]] || []).push({ q: q ? q[1] : '', at: c.created_at || 0, a: c.reply || '', a_at: c.replied_at || 0 });
+        });
+        dfAsks = m; keepAsks(); pushAsks();
+      })
+      .catch(function () {});
+  }
+  function sendAsk(d, win) {
+    var k = String(d.item_key || ''), s = d.snapshot || {};
+    var q = String(d.q || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (!/^df_[0-9a-f]{16}$/.test(k) || !q) return;
+    var one = function (v, n) { return String(v || '').replace(/\s+/g, ' ').trim().slice(0, n); };
+    var text = ['#情报流提问 ' + k, '问：' + q, '期：' + one(s.feed_date, 10), '条目：' + one(s.title || s.text, 160),
+      '作者：' + one(s.author, 60) + '（' + one(s.src_label, 10) + '）', '链接：' + one(s.url, 400), '页面上写的用处：' + one(s.why, 260)].join('\n').slice(0, 1990);
+    var back = function (ok, err) { try { win.postMessage({ type: 'dfAskDone', item_key: k, ok: ok, error: err || '' }, '*'); } catch (_) {} };
+    fetchWithTimeout2(API + '/render_comment', { render_id: id, text: text, nick: '情报流页面' })
+      .then(function (r) {
+        if (!r || !r.success) { back(false, r && r.error); return; }
+        (dfAsks[k] = dfAsks[k] || []).push({ q: q, at: r.created_at || Date.now(), a: '', a_at: 0 });
+        keepAsks(); pushAsks(win); back(true);
+      })
+      .catch(function () { back(false, 'network'); });
+  }
+  function fetchWithTimeout2(url, body) {
+    var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, FETCH_TIMEOUT);
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal })
+      .then(function (r) { return r.json(); }).finally(function () { clearTimeout(t); });
   }
 
   // 同一条的写操作排队：连点两下，后一下等前一下回来再发，云端最后的状态和屏幕上一致
@@ -573,7 +633,20 @@ window.addEventListener('hashchange', function() {
   window.dfHandleMsg = function (d, sourceWin) {
     if (d.type === 'dfReady') {
       pushToFrame(sourceWin);
+      pushAsks(sourceWin);
       syncFromCloud(false);
+      return;
+    }
+    if (d.type === 'dfDay') {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d.date || '') && !dfTargetItem) pSwitchKey('scroll_render_' + id + '_' + d.date);
+      return;
+    }
+    if (d.type === 'dfReload') {
+      if (window.dfShowNewer) window.dfShowNewer();
+      return;
+    }
+    if (d.type === 'dfAsk') {
+      sendAsk(d, sourceWin);
       return;
     }
     if (d.type === 'dfFocusDone') {
@@ -670,7 +743,7 @@ window.addEventListener('hashchange', function() {
       var authorEl = meta && meta.querySelector('.author');
       var author = authorEl ? (authorEl.textContent || '').trim() : '';
       var timeEl = meta && meta.querySelector('.time');
-      var time = timeEl ? (timeEl.textContent || '').trim() : '';
+      var time = timeEl ? (timeEl.getAttribute('data-t') || timeEl.textContent || '').trim() : '';   // 屏上写的是短的（当天只写钟点），全的在 data-t
       var unscored = !!(meta && meta.querySelector('.badge.unscored'));
       var rawScore = card.getAttribute('data-score');
       var score = unscored ? null : (rawScore !== null && rawScore !== '' ? parseInt(rawScore, 10) : null);
@@ -681,7 +754,7 @@ window.addEventListener('hashchange', function() {
       if (meta) { meta.querySelectorAll('.badge.help,.badge.value,.badge.strat').forEach(function (b) { var t = (b.textContent || '').trim(); if (t) badges.push(t); }); }
       var textEl = directChild(body, 'text');
       var text = textEl ? (textEl.textContent || '').trim() : '';
-      var whyEl = directChild(body, 'why');
+      var whyEl = directChild(body, 'why') || card.querySelector('.hd .us');      // 1223 起这句在正文外面
       var reasonEl = directChild(body, 'reason');
       var btEl = directChild(body, 'bt');
       var gapEl = directChild(body, 'gap');
@@ -707,7 +780,8 @@ window.addEventListener('hashchange', function() {
         why: whyEl ? (whyEl.textContent || '').trim().slice(0, 300) : '',
         reason: reasonEl ? (reasonEl.textContent || '').trim().slice(0, 1200) : '',
         breakthrough: cleanBox(btEl, '.bt-label').slice(0, 800), gap: cleanBox(gapEl, '.gap-label').slice(0, 800),
-        action: cleanBox(actEl, '.act-label').slice(0, 600), url: mainUrl, extra_links: extraLinks, render_title: RENDER_TITLE } };
+        action: cleanBox(actEl, '.act-label').slice(0, 600), url: mainUrl, extra_links: extraLinks, render_title: RENDER_TITLE,
+        title: (function () { var t = card.querySelector('.hd .tt'); return t ? (t.textContent || '').trim().slice(0, 120) : ''; })() } };
     }
     // ── 键到此为止 ──
 
@@ -743,7 +817,9 @@ window.addEventListener('hashchange', function() {
       var lb = mkBtn('like', 'df-ib'); lb.innerHTML = IC_LIKE;
       var nb = mkBtn('nope', 'df-ib'); nb.innerHTML = IC_NOPE;
       var sb = mkBtn('save', 'df-ib'); sb.innerHTML = IC_SAVE;
-      acts.appendChild(lb); acts.appendChild(nb); acts.appendChild(sb); tail.appendChild(acts);
+      acts.appendChild(lb); acts.appendChild(nb); acts.appendChild(sb);
+      var ab = mkBtn('ask', 'df-askb'); ab.textContent = '问龙虾'; acts.appendChild(ab);
+      tail.appendChild(acts);
     }
     // 底部那一对：只给长卡，和「原文」同一行、同一个样子
     function mountFoot(card) {
@@ -774,6 +850,7 @@ window.addEventListener('hashchange', function() {
     function maybeFocusCard(card) {
       if (!targetItem || card.dataset.dfKey !== targetItem) return;
       targetItem = '';
+      card.dispatchEvent(new CustomEvent('df:reveal', { bubbles: true }));     // 1223 起条目默认收着，请页面先把它露出来
       if (card.classList.contains('collapsed')) { card.classList.remove('collapsed'); var tg = card.querySelector('.toggle'); if (tg) tg.remove(); }
       card.classList.add('df-focus-hit');
       setTimeout(function () {
@@ -792,14 +869,58 @@ window.addEventListener('hashchange', function() {
       var fresh = [];
       cards.forEach(function (card) { if (!card.dataset.dfKey) fresh.push(card); });
       // 先一口气量完高度再动页面：量一张改一张，一百多张卡会让手机卡一下
-      var tall = fresh.map(function (card) { return !card.classList.contains('collapsed') && card.getBoundingClientRect().height >= LONG_PX; });
+      var tall = fresh.map(function (card) { return !card.classList.contains('collapsed') && card.getBoundingClientRect().height >= LONG_PX; });   // 收着的一条不到半屏，自然不够长
       fresh.forEach(function (card, i) {
         card.dataset.dfKey = extractCard(card).key;     // 先取键，再往卡片里加东西
         mountHead(card);
         if (tall[i]) mountFoot(card);
       });
-      cards.forEach(function (card) { paintCard(card); maybeFocusCard(card); });
+      cards.forEach(function (card) { paintCard(card); paintAsk(card); maybeFocusCard(card); });
       if (fresh.length) growSoon();
+    }
+
+    // ── 问龙虾：点一下出一个框，不写字直接发就是问默认那句；答复挂回这一条下面 ──
+    var asks = {}, ASK_DEFAULT = '这个对我们有什么用？';
+    var ASK_ERR = { rate_limited: '问得太密了，过一会儿再发', page_quota: '今天问得太多了，明天再来', network: '网络不通，没发出去' };
+    function mk(tag, cls, text) { var n = document.createElement(tag); n.className = cls; if (text) n.textContent = text; return n; }
+    function clock(ms) { var d = new Date(ms); function z(n) { return (n < 10 ? '0' : '') + n; } return (d.getMonth() + 1) + '-' + z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()); }
+    function openAsk(card) {
+      var old = card.querySelector('.df-askp');
+      if (old) { old.remove(); return; }
+      var meta = card.querySelector('.meta'); if (!meta) return;
+      var box = mk('div', 'df-askp'), ta = mk('textarea', 'df-askt'), row = mk('div', 'df-askr');
+      ta.rows = 2; ta.maxLength = 300; ta.placeholder = ASK_DEFAULT; ta.setAttribute('aria-label', '想问什么');
+      var list = document.getElementById('list');
+      var tip = mk('span', 'df-askm', (list && list.getAttribute('data-ask-note')) || '不写就按这句问。答复会挂在这一条下面。');
+      var go = mk('button', 'df-asks', '发给龙虾'); go.type = 'button';
+      row.appendChild(tip); row.appendChild(go); box.appendChild(ta); box.appendChild(row);
+      meta.parentNode.insertBefore(box, meta.nextSibling);
+      go.addEventListener('click', function () {
+        go.disabled = true; tip.textContent = '正在发…';
+        send({ type: 'dfAsk', item_key: card.dataset.dfKey, q: ta.value.trim() || ASK_DEFAULT, snapshot: extractCard(card).snapshot });
+      });
+    }
+    function askDone(d) {
+      document.querySelectorAll('article.card').forEach(function (card) {
+        if (card.dataset.dfKey !== d.item_key) return;
+        var box = card.querySelector('.df-askp'); if (!box) return;
+        if (d.ok) { box.remove(); return; }
+        box.querySelector('.df-asks').disabled = false;
+        box.querySelector('.df-askm').textContent = (ASK_ERR[d.error] || '没发出去') + '。写的字还在，再点一次就行。';
+      });
+    }
+    function paintAsk(card) {
+      var list = asks[card.dataset.dfKey] || [], sig = list.map(function (x) { return x.at + '/' + x.a_at; }).join();
+      var box = card.querySelector('.df-ans');
+      if (!list.length) { if (box) box.remove(); return; }
+      if (box && box.getAttribute('data-sig') === sig) return;
+      var fresh = mk('div', 'df-ans'); fresh.setAttribute('data-sig', sig);
+      list.forEach(function (x) {
+        fresh.appendChild(mk('div', 'df-anq', '你问：' + (x.q || ASK_DEFAULT) + '　' + (x.a ? clock(x.a_at) + ' 答' : '等龙虾答，发出 ' + clock(x.at))));
+        if (x.a) fresh.appendChild(mk('div', 'df-ana', x.a));
+      });
+      if (box) box.replaceWith(fresh);
+      else { var meta = card.querySelector('.meta'); if (meta) meta.parentNode.insertBefore(fresh, meta.nextSibling); }
     }
     // 图片晚到、卡片后来才变长的：再量一遍没有底部那对的卡，够长就补上
     var growTimer = null;
@@ -817,6 +938,7 @@ window.addEventListener('hashchange', function() {
       var list = document.getElementById('list'); if (!list || list.dataset.dfBound) return;
       list.dataset.dfBound = '1';
       list.addEventListener('load', growSoon, true);     // 图片的 load 不冒泡，捕获阶段接得到
+      list.addEventListener('df:open', growSoon);        // 1223：条目默认收着，展开后够长再补底部那一排
       window.addEventListener('load', growSoon);
       list.addEventListener('click', function (e) {
         var t = e.target;
@@ -826,10 +948,11 @@ window.addEventListener('hashchange', function() {
           if (c0) setTimeout(function () { if (c0.getBoundingClientRect().height >= LONG_PX) { mountFoot(c0); paintCard(c0); } }, 0);
           return;
         }
-        var btn = t && t.closest && t.closest('.df-ib,.df-chip');
+        var btn = t && t.closest && t.closest('.df-ib,.df-chip,.df-askb');
         if (!btn) return;
         var card = btn.closest('article.card'); if (!card) return;
         e.stopPropagation(); e.preventDefault();
+        if (btn.classList.contains('df-askb')) { openAsk(card); return; }
         var info = extractCard(card);
         var key = card.dataset.dfKey || info.key;
         var cur = stateMap[key] || {};
@@ -853,6 +976,11 @@ window.addEventListener('hashchange', function() {
         if (d.targetItem) targetItem = d.targetItem;
         enhanceList();
       }
+    });
+    window.addEventListener('message', function (e) {
+      var d = e.data || {};
+      if (d.type === 'dfAsks') { asks = d.map || {}; document.querySelectorAll('article.card').forEach(paintAsk); }
+      else if (d.type === 'dfAskDone') askDone(d);
     });
     function boot() { bindEvents(); enhanceList(); send({ type: 'dfReady' }); }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
@@ -885,6 +1013,16 @@ window.addEventListener('hashchange', function() {
     '.df-chip.df-like.on{border-color:rgba(255,143,128,.45)}',
     '.df-chip.df-save.on{border-color:rgba(212,175,55,.5)}',
     '.df-chip.df-nope.on{border-color:rgba(143,163,191,.5)}',
+    '.df-askb{font-family:inherit;font-size:13px;line-height:1;color:var(--text-dim,#9aa3b2);background:none;border:0;height:36px;padding:0 10px;margin:0;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent}',
+    '.df-askp{margin:6px 0 10px;padding:12px;border-radius:10px;background:var(--panel-2,#1c222d)}',
+    '.df-askt{display:block;width:100%;box-sizing:border-box;border:0;padding:0;margin:0;background:none;color:var(--text,#e6e8ec);font-family:inherit;font-size:16px;line-height:1.5;resize:none;outline:none}',
+    '.df-askr{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px}',
+    '.df-askm{font-size:13px;line-height:1.5;color:var(--text-dim,#9aa3b2)}',
+    '.df-asks{flex:none;font-family:inherit;font-size:14px;font-weight:600;color:#14161b;background:var(--accent,#d4af37);border:0;border-radius:8px;padding:9px 14px;cursor:pointer}',
+    '.df-asks:disabled{opacity:.5}',
+    '.df-ans{margin:4px 0 10px;padding:10px 12px;border-radius:10px;background:var(--panel-2,#1c222d);font-size:14px;line-height:1.65}',
+    '.df-anq{color:var(--text-dim,#9aa3b2)}',
+    '.df-ana{margin:4px 0 6px;color:var(--text,#e6e8ec);white-space:pre-wrap;overflow-wrap:anywhere}',
     '@media(max-width:560px){.df-tail{justify-content:space-between}}',
     '@media(hover:hover){.df-ib:hover{opacity:1}.df-chip:hover{border-color:#445066}.df-entry:hover{border-color:#445066;color:var(--text,#e6e8ec)}}',
     '.card.df-focus-hit{border-color:#d4af37!important;box-shadow:0 0 0 2px rgba(212,175,55,.7),0 0 28px rgba(212,175,55,.28)!important}'
@@ -925,36 +1063,21 @@ function fetchWithTimeout(url, ms) {
   return fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
 }
 
-async function loadPage(attempt) {
-  attempt = attempt || 0;
+// ── 每日情报流：先出上次存好的那一版，再在后台取新的（1223）──
+// 后端查库偶尔要排队，页面就一直「加载中」。这页内容一天才换一次：存一份在本机，打开就有，断网也能看。
+// 取回来一样就不动；不一样、读的人还没碰过屏幕就直接换上；已经在读了就只告诉页面「有新的」，由他点。
+var DF_PAGE_KEY = 'page_render_' + id, dfShown = '', dfNewer = null;
+function dfKept() {
+  if (!IS_DAILY_FEED) return null;
+  try { var c = JSON.parse(localStorage.getItem(DF_PAGE_KEY) || 'null'); return c && c.html ? c : null; } catch (_) { return null; }
+}
+function dfKeep(data) {
+  try { localStorage.setItem(DF_PAGE_KEY, JSON.stringify({ title: data.title || '', html: data.html })); }
+  catch (_) { try { localStorage.removeItem(DF_PAGE_KEY); } catch (e) {} }        // 存不下就不存，别留半份
+}
+window.dfShowNewer = function () { if (dfNewer) { var d = dfNewer; dfNewer = null; dfTargetDate = ''; pUserTouched = false; showPage(d); } };
 
-  if (!id) {
-    showError('缺少页面 ID', '❌');
-    return;
-  }
-
-  if (attempt === 0) {
-    showLoading('加载中...');
-  } else {
-    showLoading('第 ' + attempt + ' 次重试...');
-  }
-
-  try {
-    const res = await fetchWithTimeout(
-      API + '/get_render?id=' + encodeURIComponent(id),
-      FETCH_TIMEOUT
-    );
-    const data = await res.json();
-
-    if (data.error) {
-      var msgs = {
-        'not found': '页面不存在或已被删除',
-        'expired': '页面已过期',
-      };
-      showError(msgs[data.error] || data.error, data.error === 'expired' ? '⏰' : '🔍');
-      return;
-    }
-
+function showPage(data) {
     if (data.title) {
       document.title = '天机阁 · ' + data.title;
     }
@@ -980,20 +1103,72 @@ async function loadPage(attempt) {
       html = html + bridgeScript + extraScript;
     }
 
+    if (IS_DAILY_FEED) { dfShown = data.html; dfDateConsumed = false; }
     var frame = document.getElementById('render-frame');
     frame.srcdoc = html;
     frame.style.display = 'block';
     document.getElementById('loading').style.display = 'none';
     document.getElementById('error').style.display = 'none';
     if (window.rcShowFab) window.rcShowFab();
+}
+
+async function loadPage(attempt) {
+  attempt = attempt || 0;
+
+  if (!id) {
+    showError('缺少页面 ID', '❌');
+    return;
+  }
+
+  if (attempt === 0 && !dfShown) {
+    var kept = dfKept();
+    if (kept) showPage(kept);
+  }
+  if (dfShown) {
+    /* 存着的那一版已经在屏上，后台取，不盖住它 */
+  } else if (attempt === 0) {
+    showLoading('加载中...');
+  } else {
+    showLoading('第 ' + attempt + ' 次重试...');
+  }
+
+  try {
+    const res = await fetchWithTimeout(
+      API + '/get_render?id=' + encodeURIComponent(id),
+      FETCH_TIMEOUT
+    );
+    const data = await res.json();
+
+    if (data.error) {
+      var msgs = {
+        'not found': '页面不存在或已被删除',
+        'expired': '页面已过期',
+      };
+      if (!msgs[data.error]) throw new Error(data.error);   // 后端自己出错（查库排队等满会回 internal error）：走下面的重试，别把英文报错甩给人
+      showError(msgs[data.error], data.error === 'expired' ? '⏰' : '🔍');
+      return;
+    }
+
+    if (IS_DAILY_FEED) {
+      if (data.html === dfShown) return;
+      dfKeep(data);
+      if (dfShown && pUserTouched) {        // 已经在读存着的那一版：不抢，页面上留一条「有新的」
+        dfNewer = data;
+        var fr = document.getElementById('render-frame');
+        try { fr.contentWindow.postMessage({ type: 'dfNewer' }, '*'); } catch (_) {}
+        return;
+      }
+    }
+    showPage(data);
 
   } catch (e) {
     if (attempt < MAX_RETRIES) {
       var delay = RETRY_DELAYS[attempt] || 4000;
-      showLoading('加载超时，' + (delay/1000) + '秒后重试 (' + (attempt+1) + '/' + MAX_RETRIES + ')...');
+      if (!dfShown) showLoading('加载超时，' + (delay/1000) + '秒后重试 (' + (attempt+1) + '/' + MAX_RETRIES + ')...');
       await new Promise(function(r) { setTimeout(r, delay); });
       return loadPage(attempt + 1);
     }
+    if (dfShown) return;                    // 屏上有上次存的那一版，别用报错盖住它
     showError('加载失败，请检查网络后重试', '😵');
   }
 }
