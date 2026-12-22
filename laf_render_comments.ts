@@ -8,8 +8,8 @@ export default async function (ctx: FunctionContext) {
   const id = String((ctx.query || {}).id || '').trim()
   if (!ID_RE.test(id)) return { error: 'bad_render_id' }
   const res = await db.collection('render_comments').where({ render_id: id })
-    .orderBy('created_at', 'asc').limit(100).get()
-  const comments = (res.data || []).map((c: any) => ({
+    .orderBy('created_at', 'desc').limit(100).get()      // 最近 100 条；取最早 100 条的话，留言满了以后新的永远看不到
+  const comments = (res.data || []).reverse().map((c: any) => ({
     id: c.cid, nick: c.nick || '', text: c.text, created_at: c.created_at,
     reply: c.reply || '', replied_at: c.replied_at || 0,
   }))
