@@ -1,980 +1,271 @@
-/* 多格式文档载入、本机印章保险箱、物理毫米标定、跨页骑缝章与全格式导出引擎
- * 支持输入：PDF (.pdf) / Word (.docx) / 图片 (.png .jpg .jpeg .webp .bmp 多图合并)
- * 支持导出：
- *   1. 原画矢量盖章 PDF（pdf-lib 嵌入 + PDF ExtGState /Multiply 正片叠底透字）
- *   2. 防抠章仿真扫描版 PDF（高分栅格化物理融合，防止第三方右键提取公章）
- *   3. 原格式可编辑 Word (.docx)（OpenXML wp:anchor 浮动印章，精确定位至毫米 EMU，正文表格零位移可编辑）
- *   4. 高清盖章图片（单页 PNG/JPG 或多页 ZIP 图包，支持手机长按保存与系统原生分享）
+/* 文件这一半（全部在浏览器本机完成，不连任何后台）
+ * 打开 PDF / Word / 图片 → 每页按真实毫米出图 → 找落款处 → 盖好章导出 PDF、扫描版、Word、图片
  */
 (function (global) {
   'use strict';
+  var BASE = 'assets/seal/vendor/', PT = 72 / 25.4, EMU = 36000, MAX_PX = 16e6;
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function mk(w, h, white) { var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); if (white) { var t = c.getContext('2d'); t.fillStyle = '#fff'; t.fillRect(0, 0, c.width, c.height); } return c; }
+  function drop(c) { if (c) c.width = c.height = 1; }
+  function urlBytes(u) { var b = atob(u.split(',')[1] || ''), o = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) o[i] = b.charCodeAt(i); return o; }
+  function toBlob(c, type, q) { return new Promise(function (ok, no) { c.toBlob(function (b) { b ? ok(b) : no(new Error('这一页太大，这台设备画不下')); }, type, q); }); }
+  async function toBytes(c, type, q) { return new Uint8Array(await (await toBlob(c, type, q)).arrayBuffer()); }
+  var pics = {};
+  function loadImg(u) { return new Promise(function (ok, no) { var im = new Image(); im.onload = function () { ok(im); }; im.onerror = function () { no(new Error('这张图打不开')); }; im.src = u; }); }
+  function pic(u) { if (!pics[u]) { var ks = Object.keys(pics); if (ks.length > 24) delete pics[ks[0]]; pics[u] = loadImg(u); } return pics[u]; }
 
-  var EMU_PER_MM = 36000;
-  var PT_PER_MM = 72 / 25.4;
-  var MM_PER_PT = 25.4 / 72;
-  var MM_PER_TWIP = 25.4 / 1440;
-
-  var SIZE_PRESETS = {
-    official_42:  { label: '企业公章 (42×42 mm)', w: 42, h: 42 },
-    contract_40:  { label: '合同专用章 (40×40 mm)', w: 40, h: 40 },
-    finance_38:   { label: '财务专用章 (38×38 mm)', w: 38, h: 38 },
-    invoice_4030: { label: '发票椭圆章 (40×30 mm)', w: 40, h: 30 },
-    legal_20:     { label: '法人私章 (20×20 mm)', w: 20, h: 20 },
-    sign_3616:    { label: '手写签名 (36×16 mm)', w: 36, h: 16 },
-    custom:       { label: '自定义毫米尺寸', w: 42, h: 42 }
-  };
-
-  function clamp(v, lo, hi) {
-    return v < lo ? lo : (v > hi ? hi : v);
+  /* 大的库用到才载 */
+  var LIB = { pdfjs: ['pdf.min.js', 'pdfjsLib'], pdflib: ['pdf-lib.min.js', 'PDFLib'], zip: ['jszip.min.js', 'JSZip'], docx: ['docx-preview.min.js', 'docx'] }, got = {};
+  function need(k) {
+    var g = LIB[k][1]; if (global[g]) return Promise.resolve(global[g]);
+    return got[k] || (got[k] = new Promise(function (ok, no) { var s = document.createElement('script'); s.src = BASE + LIB[k][0]; s.onload = function () { ok(global[g]); }; s.onerror = function () { got[k] = null; s.remove(); no(new Error('网络断了一下，组件没载全。再试一次')); }; document.head.appendChild(s); }));
   }
 
-  function dataUrlToUint8(dataUrl) {
-    var parts = dataUrl.split(',');
-    var bin = atob(parts[1] || '');
-    var out = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  /* ───────── 一、本机印章夹（浏览器自带的库，不出这台设备） ───────── */
+  var DB = 'SealStudioLocalVault_v1', ST = 'seals', LS = 'seal_studio_vault_v1';
+  function db() { return new Promise(function (ok, no) { if (!global.indexedDB) return no(new Error('no idb')); var r = global.indexedDB.open(DB, 1); r.onupgradeneeded = function (e) { var d = e.target.result; if (!d.objectStoreNames.contains(ST)) d.createObjectStore(ST, { keyPath: 'id' }); }; r.onsuccess = function (e) { ok(e.target.result); }; r.onerror = function () { no(r.error || new Error('idb')); }; }); }
+  function tx(mode, fn) { return db().then(function (d) { return new Promise(function (ok, no) { var t = d.transaction(ST, mode), r = fn(t.objectStore(ST)); t.oncomplete = function () { ok(r && r.result); }; t.onerror = t.onabort = function () { no(t.error || new Error('idb')); }; }); }); }
+  function lsAll() { try { return JSON.parse(localStorage.getItem(LS) || '[]'); } catch (_) { return []; } }
+  function lsPut(a) { try { localStorage.setItem(LS, JSON.stringify(a.slice(0, 20))); return true; } catch (_) { return false; } }
+  var vault = {
+    list: function () { return tx('readonly', function (s) { return s.getAll(); }).catch(lsAll).then(function (a) { return (a || []).slice().sort(function (x, y) { return (y.createdAt || 0) - (x.createdAt || 0); }); }); },
+    save: function (r) { return tx('readwrite', function (s) { return s.put(r); }).then(function () { return true; }).catch(function () { return lsPut([r].concat(lsAll().filter(function (x) { return x.id !== r.id; }))); }); },
+    remove: function (id) { return tx('readwrite', function (s) { return s.delete(id); }).catch(function () {}).then(function () { lsPut(lsAll().filter(function (x) { return x.id !== id; })); }); }
+  };
+
+  /* ───────── 二、打开文件：每页都给出毫米尺寸和 draw(像素宽) ───────── */
+  function fit(w, h, px) { var k = px / w; if (px * h * k > MAX_PX) k = Math.sqrt(MAX_PX / (w * h)); return k; }
+
+  async function openPdf(buf, name, askPw) {
+    var L = await need('pdfjs'); L.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.js';
+    var raw = new Uint8Array(buf.slice(0)), quit = false, task = L.getDocument({ data: new Uint8Array(buf.slice(0)), cMapUrl: BASE + 'cmaps/', cMapPacked: true });
+    task.onPassword = function (cb, why) { Promise.resolve(askPw ? askPw(why === 2) : null).then(function (p) { if (p === null || p === undefined || p === '') { quit = true; task.destroy(); } else cb(p); }); };
+    var pdf; try { pdf = await task.promise; } catch (e) { throw new Error(quit ? '这份 PDF 有打开密码，没输就打不开' : '这份 PDF 打不开，可能没下载完整'); }
+    var pages = [], locked = false; try { locked = (await pdf.getPermissions()) !== null; } catch (_) {}
+    for (var i = 1; i <= pdf.numPages; i++) pages.push(pdfPage(L, await pdf.getPage(i)));
+    return { kind: 'pdf', name: name, raw: raw, locked: locked, pages: pages };
+  }
+  function pdfPage(L, pg) {
+    var vp = pg.getViewport({ scale: 1 });
+    return { wMm: vp.width / PT, hMm: vp.height / PT, vp: vp,
+      draw: async function (px) { var k = fit(vp.width, vp.height, px), v = pg.getViewport({ scale: k }), c = mk(v.width, v.height, true); await pg.render({ canvasContext: c.getContext('2d'), viewport: v }).promise; return c; },
+      lines: async function () { /* 把零碎的字块拼成行，每个字记住自己在哪 */
+        var tc = await pg.getTextContent(), rows = [];
+        tc.items.forEach(function (t) { if (!t.str || !t.str.trim()) return; var m = L.Util.transform(vp.transform, t.transform), h = Math.hypot(m[2], m[3]) || 10; if (Math.abs(m[1]) > Math.abs(m[0]) * .3) return; rows.push({ s: t.str, x: m[4], y: m[5] - h * .36, w: t.width, h: h }); });
+        rows.sort(function (a, b) { return a.y - b.y || a.x - b.x; }); var out = [], cur = null;
+        rows.forEach(function (r) { if (!cur || Math.abs(r.y - cur.y) > Math.max(r.h, cur.h) * .5) { cur = { y: r.y, h: r.h, it: [] }; out.push(cur); } cur.it.push(r); });
+        return out.map(function (l) { l.it.sort(function (a, b) { return a.x - b.x; }); var s = '', xs = [], end = null; l.it.forEach(function (r) { if (end !== null && r.x - end > r.h * .3) { var n = Math.min(40, Math.round((r.x - end) / (r.h * .5))); for (var j = 0; j < n; j++) { s += ' '; xs.push((end + (r.x - end) * j / n) / PT); } } for (j = 0; j < r.s.length; j++) { s += r.s[j]; xs.push((r.x + r.w * j / r.s.length) / PT); } end = r.x + r.w; }); return { text: s, xs: xs, end: end / PT, y: l.y / PT, h: l.h / PT }; });
+      } };
+  }
+
+  async function openImages(files) {
+    var pages = []; for (var i = 0; i < files.length; i++) {
+      var f = files[i], im; try { im = await loadImg(URL.createObjectURL(f)); } catch (e) { throw new Error(heic(f)); }
+      pages.push(imgPage(im, f));
+    }
+    return { kind: 'image', name: files[0].name || '图片.jpg', pages: pages };
+  }
+  function heic(f) { return /hei[cf]/i.test((f && (f.name + f.type)) || '') ? '这是苹果手机的 HEIC 照片，这个浏览器打不开。用手机直接打开本页来选，或先转成 JPG' : '这张图打不开，换一张试试'; }
+  function imgPage(im, f) { var W = im.naturalWidth, H = im.naturalHeight, w = W > H * 1.15 ? 297 : 210;
+    return { wMm: w, hMm: w * H / W, file: f, natural: W, draw: async function (px) { var k = fit(W, H, px), c = mk(W * k, H * k, true), t = c.getContext('2d'); t.imageSmoothingQuality = 'high'; t.drawImage(im, 0, 0, c.width, c.height); return c; }, lines: async function () { return []; } }; }
+
+  /* ── Word：在一个干净的小框里按真实页宽排好，再让浏览器自己把每一页画成图 ── */
+  var SONG = ['SimSun', '宋体', 'Songti SC', 'STSong', 'Noto Serif CJK SC', 'Source Han Serif SC', 'Noto Serif SC', 'SealSong'], FAM = {
+    song: SONG, fang: ['FangSong', '仿宋', 'FangSong_GB2312', 'STFangsong'].concat(SONG), kai: ['KaiTi', '楷体', 'KaiTi_GB2312', 'Kaiti SC', 'STKaiti'].concat(SONG),
+    hei: ['SimHei', '黑体', 'Heiti SC', 'STHeiti', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC'], yahei: ['Microsoft YaHei', '微软雅黑', 'PingFang SC', 'Noto Sans CJK SC'], deng: ['DengXian', '等线', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC'] };
+  function famKey(n) { n = n.toLowerCase(); return /宋|song|simsun|mingliu|明朝|ming/.test(n) && !/仿宋|fangsong/.test(n) ? 'song' : /仿宋|fangsong/.test(n) ? 'fang' : /楷|kai/.test(n) ? 'kai' : /雅黑|yahei/.test(n) ? 'yahei' : /等线|dengxian/.test(n) ? 'deng' : /黑体|hei/.test(n) ? 'hei' : null; }
+  function famStack(v) { if (/var\(/.test(v)) return v; var out = [], last = 'sans-serif', cjk = false; v.split(',').forEach(function (n) { n = n.trim().replace(/^["']|["']$/g, ''); if (!n || /^(serif|sans-serif|monospace)$/.test(n)) return; var k = famKey(n); if (k) { cjk = true; if (k === 'song' || k === 'fang' || k === 'kai') last = 'serif'; FAM[k].forEach(function (x) { if (out.indexOf(x) < 0) out.push(x); }); } else if (out.indexOf(n) < 0) out.push(n); }); if (!cjk) { SONG.forEach(function (x) { out.push(x); }); last = 'serif'; } return out.map(function (n) { return "'" + n.replace(/'/g, '') + "'"; }).join(', ') + ', ' + last; }
+
+  async function openDocx(buf, name) {
+    var Z = await need('zip'), raw = new Uint8Array(buf.slice(0)), zip, pagesHint = 0; try { zip = await Z.loadAsync(raw); } catch (e) { throw new Error('这份 Word 打不开。旧版 .doc 请先另存为 .docx 或 PDF'); }
+    if (!zip.file('word/document.xml')) throw new Error('这不是标准的 Word 文件，请另存为 .docx 或 PDF 再试');
+    var app = zip.file('docProps/app.xml'); if (app) { var m = /<Pages>(\d+)</.exec(await app.async('string')); if (m) pagesHint = +m[1]; }
+    var D = await need('docx'), fr = document.createElement('iframe'); fr.setAttribute('aria-hidden', 'true'); fr.tabIndex = -1; fr.style.cssText = 'position:fixed;left:-30000px;top:0;width:1600px;height:1200px;border:0;visibility:hidden'; document.body.appendChild(fr);
+    try {
+      var fd = fr.contentDocument; fd.open(); fd.write('<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"></body></html>'); fd.close();
+      var host = fd.createElement('div'); fd.body.appendChild(host);
+      await D.renderAsync(raw.buffer.slice(0), host, host, { className: 'docx', inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: false, useBase64URL: true, renderChanges: false, renderComments: false });
+      fixFonts(fd, host); var part = async function (n) { var f = zip.file('word/' + n); return f ? new DOMParser().parseFromString(await f.async('string'), 'application/xml') : null; };
+      fixLines(fr.contentWindow, host, { doc: await part('document.xml'), styles: await part('styles.xml'), settings: await part('settings.xml') });
+      Array.prototype.forEach.call(host.querySelectorAll('td'), function (td) { if (td.rowSpan < 2) return; var tr = td.parentNode, end = tr.parentNode.rows[tr.sectionRowIndex + td.rowSpan - 1], q = end && (end.cells[td.cellIndex] || end.cells[0]), a = fr.contentWindow.getComputedStyle(td); if (!q || a.borderBottomStyle !== 'none') return; q = fr.contentWindow.getComputedStyle(q); if (q.borderBottomStyle !== 'none') td.style.borderBottom = q.borderBottomWidth + ' ' + q.borderBottomStyle + ' ' + q.borderBottomColor; });
+      var css = Array.prototype.map.call(host.querySelectorAll('style'), function (s) { return s.textContent; }).join('\n'); if (fd.fonts) { try { await fd.fonts.load('16px SealSpace', ' '); } catch (_) {} await fd.fonts.ready; } await sleep(30);
+      var secs = Array.prototype.slice.call(host.querySelectorAll('section.docx')); if (!secs.length) throw new Error('这份 Word 里没读到内容，请另存为 PDF 再试');
+      var pages = [], paras = [];
+      secs.forEach(function (sec) { layoutSection(fr.contentWindow, sec, secs.length, pagesHint, css, pages, paras); });
+      return { kind: 'docx', name: name, raw: raw, pages: pages, paras: paras };
+    } finally { fr.remove(); }
+  }
+  /* 只有一个空格的小字体（284 字节）：宋体、仿宋这些字的空格在 Word 里是半个字宽，替代字体的空格窄一半，签字栏会整行错位 */
+  var SPACE = '@font-face{font-family:SealSpace;src:url(data:font/woff2;base64,d09GMgABAAAAAAE0AAoAAAAAAoAAAADrAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAAPAocNgE2AiQDBgsGAAQgBWYHJhvdAciuCuzGxztM6TViGTzCD9Wxt45BxPNfV++53e+vS/lUKLxqACQCn2AoZKGkfLOM3hDHcdKvpeVxSCkq4YTkGWgSR+hqhcBqtuPdCAY8GvKA/0YTiQMrwJQSGGjAAQWY25jgsBPUmI0VQeMGvajnO8wUkw563WJwK/7jJgjwoBs6rhnVyj3mSjSD2zSBy6ePCRQADRSCwgxQINRmtquH0QgE4a36y8M/6l/w6YvaA3lvI7oGQoeWbw/pppApZ4KmCK3xVHkRECsENAsrXWolzo7em727yyCWGq9Rg0AwpP1CIUftDTgmMDgAAAA=) format("woff2")}';
+  function fixFonts(fd, host) {
+    var swap = function (v) { var first = v.split(',')[0].replace(/["']/g, '').trim(); return (famKey(first) ? 'SealSpace, ' : '') + famStack(v); };
+    Array.prototype.forEach.call(host.querySelectorAll('style'), function (s) { s.textContent = s.textContent.replace(/(font-family\s*:\s*|--[\w-]*font\s*:\s*)([^;}]+)/gi, function (a, k, v) { return k + swap(v); }); });
+    Array.prototype.forEach.call(host.querySelectorAll('[style*="font-family"]'), function (e) { e.style.fontFamily = swap(e.style.fontFamily); });
+    var st = fd.createElement('style'); st.textContent = SPACE; host.insertBefore(st, host.firstChild);
+  }
+  /* 行距：渲染库按「字号的几倍」排，Word 按「这种字天生的行高」排，还要对齐文档网格。照 Word 的算法重算一遍 */
+  function fixLines(win, host, xml) {
+    var W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', kid = function (e, n) { for (e = e && e.firstElementChild; e; e = e.nextElementSibling) if (e.localName === n) return e; return null; }, val = function (e, n) { return e ? e.getAttributeNS(W, n || 'val') : null; }, on = function (e) { return e ? !/^(0|false|off)$/.test(val(e) || '1') : null; };
+    var secs = xml.doc.getElementsByTagNameNS(W, 'docGrid'), g = secs[secs.length - 1], pitch = g && /^(lines|linesAndChars|snapToChars)$/.test(val(g, 'type') || '') ? (+val(g, 'linePitch') || 0) / 15 : 0, styles = {}, def = '', base = null;
+    if (xml.styles) { Array.prototype.forEach.call(xml.styles.getElementsByTagNameNS(W, 'style'), function (s) { var id = val(s, 'styleId'); styles[id] = { up: val(kid(s, 'basedOn')), snap: on(kid(kid(s, 'pPr'), 'snapToGrid')) }; if (val(s, 'type') === 'paragraph' && /^(1|true|on)$/.test(val(s, 'default') || '')) def = id; }); var d = xml.styles.getElementsByTagNameNS(W, 'pPrDefault')[0]; base = on(kid(kid(d, 'pPr'), 'snapToGrid')); }
+    var inTbl = xml.settings && on(xml.settings.getElementsByTagNameNS(W, 'adjustLineHeightInTable')[0]) === true, ps = bodyParas(xml.doc), hs = Array.prototype.slice.call(host.querySelectorAll('section.docx>article p')), same = ps.length === hs.length;
+    var mark = function (t) { return t.replace(/line-height\s*:\s*([\d.]+)\s*(?=[;}]|$)/g, 'line-height:normal;--lx:$1;--la:0').replace(/line-height\s*:\s*calc\(100% \+ ([\d.]+)(pt|px)\)/g, function (a, n, u) { return 'line-height:normal;--lx:1;--la:' + (u === 'pt' ? n * 4 / 3 : n); }); };
+    Array.prototype.forEach.call(host.querySelectorAll('style'), function (s) { s.textContent = mark(s.textContent); });
+    Array.prototype.forEach.call(host.querySelectorAll('[style*="line-height"]'), function (e) { var o = e.getAttribute('style'), n = mark(o); if (n !== o) e.setAttribute('style', n); });
+    var todo = []; Array.prototype.forEach.call(host.querySelectorAll('section.docx p'), function (p) {
+      var i = same ? hs.indexOf(p) : -1, w = i >= 0 ? ps[i] : null, pr = kid(w, 'pPr'), txt = p.textContent; if (w && !txt.trim()) { var sz = +val(kid(kid(pr, 'rPr'), 'sz')); if (sz) p.style.fontSize = sz / 2 + 'pt'; }
+      var c = win.getComputedStyle(p); if (c.lineHeight !== 'normal') return; var fs = 0, han = /[\u2e80-\u9fff\uf900-\uffef]/.test(txt), fam = c.fontFamily; Array.prototype.forEach.call(p.querySelectorAll('span'), function (s) { if (!s.firstChild || s.firstChild.nodeType !== 3 || !s.textContent.trim()) return; var k = win.getComputedStyle(s), z = parseFloat(k.fontSize); if (z > fs) { fs = z; fam = k.fontFamily; } }); if (!fs) fs = parseFloat(c.fontSize);
+      var key = null; fam.split(',').some(function (n) { return (key = famKey(n.replace(/["']/g, '').trim())); }); var nat = fs * (!han && !/^(SealSpace|["']?[^a-z]*$)/i.test(fam.split(',')[0]) ? 1.17 : key === 'yahei' ? 1.72 : 1.3), snap = pitch > 0;
+      if (snap && w) { var s = on(kid(pr, 'snapToGrid')), id = val(kid(pr, 'pStyle')) || def, n = 0; while (s === null && id && styles[id] && n++ < 12) { s = styles[id].snap; id = styles[id].up; } if (s === null) s = base; if (s === false) snap = false; } if (snap && !inTbl && p.closest('table')) snap = false;
+      var lx = parseFloat(c.getPropertyValue('--lx')) || 1; if (snap && Math.abs(lx - 1) < .01) nat = Math.ceil(nat / pitch - .03) * pitch; todo.push([p, Math.max(nat * lx, parseFloat(c.getPropertyValue('--la')) || 0)]);
+    });
+    todo.forEach(function (t) { t[0].style.lineHeight = t[1].toFixed(2) + 'px'; });
+  }
+  function bodyParas(x) { var W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', body = x.getElementsByTagNameNS(W, 'body')[0]; return Array.prototype.filter.call(body.getElementsByTagNameNS(W, 'p'), function (p) { for (var e = p.parentNode; e && e !== body; e = e.parentNode) if (e.localName === 'txbxContent' || e.localName === 'Fallback') return false; return true; }); }
+  function layoutSection(win, sec, nSec, hint, css, pages, paras) {
+    var art = sec.querySelector('article'), cs = win.getComputedStyle(sec), W = sec.offsetWidth, H = parseFloat(cs.minHeight) || W * 297 / 210, mm = 25.4 / 96, one = nSec === hint; if (!art) return;
+    var top = art.getBoundingClientRect().top - sec.getBoundingClientRect().top, avail = Math.max(60, H - top - (parseFloat(cs.paddingBottom) || 0)), cols = parseInt(win.getComputedStyle(art).columnCount, 10) > 1, zoom = 1, cuts = [0];
+    var ht = art.offsetHeight; if (cols && ht > avail) H += ht - avail, avail = ht;
+    /* 各家字体的行高差一点点：Word 说是一页、这里多出几行的，整体缩一点放回一页 */
+    var want = nSec === 1 && hint ? hint : one ? 1 : 0; if (want && ht > avail * want + 2 && ht < avail * want * 1.09) { zoom = Math.max(.9, Math.sqrt(avail * want / ht) - .002); art.style.zoom = zoom; for (var z = 0; z < 6 && art.getBoundingClientRect().height > avail * want; z++) { zoom -= .008; art.style.zoom = zoom; } }
+    var aTop = art.getBoundingClientRect().top; ht = art.getBoundingClientRect().height;
+    if (ht > avail + 2) { var bx = lineBoxes(win, art, aTop, avail), y0 = 0, last = bx.length ? bx[bx.length - 1][1] : ht; while (last - y0 > avail + 1 && cuts.length < 400) { var lim = y0 + avail, cut = lim; for (var i = 0; i < bx.length; i++) if (bx[i][1] > lim + .5) { if (bx[i][0] > y0 + 8) cut = Math.min(cut, bx[i][0]); break; } cuts.push(cut); y0 = cut; } }
+    var base = pages.length; cuts.forEach(function (y, i) { var y1 = i + 1 < cuts.length ? cuts[i + 1] : Math.max(ht, y + 1), c = sec.cloneNode(true); pages.push(docxPage(c, css, W, H, y, y1, zoom, pages.length)); });
+    var pOf = function (y) { for (var i = cuts.length - 1; i > 0; i--) if (y >= cuts[i] - 1) return i; return 0; }, sl = sec.getBoundingClientRect().left;
+    Array.prototype.forEach.call(art.querySelectorAll('p'), function (p) { var r = p.getBoundingClientRect(), y = r.top - aTop, k = pOf(y); paras.push({ page: base + k, y: (top + y - cuts[k]) * mm, h: r.height * mm, cell: !!p.closest('table') }); var ls = paraLines(win, p, aTop); ls.forEach(function (l) { var q = pOf(l.y); pages[base + q].text.push({ text: l.text, xs: l.xs.map(function (x) { return (x - sl) * mm; }), end: (l.end - sl) * mm, y: (top + l.y - cuts[q]) * mm, h: l.h * mm }); }); });
+  }
+  function lineBoxes(win, art, aTop, avail) {
+    var out = []; (function walk(el) { Array.prototype.forEach.call(el.children, function (c) { var r = c.getBoundingClientRect(); if (!r.height) return;
+      if (c.tagName === 'TABLE') { Array.prototype.forEach.call(c.rows, function (tr) { var q = tr.getBoundingClientRect(); out.push([q.top - aTop, q.bottom - aTop]); }); return; }
+      if (c.tagName === 'P') { var g = win.document.createRange(); g.selectNodeContents(c); var rs = Array.prototype.filter.call(g.getClientRects(), function (q) { return q.height > 1; }).map(function (q) { return [q.top - aTop, q.bottom - aTop]; }).sort(function (a, b) { return a[0] - b[0]; }), cur = null; if (!rs.length || rs.length > 4000) { out.push([r.top - aTop, r.bottom - aTop]); return; } rs.forEach(function (q) { if (cur && q[0] < cur[1] - 1) cur[1] = Math.max(cur[1], q[1]); else out.push(cur = q); }); return; }
+      if (c.children.length && r.height > avail * .5) walk(c); else out.push([r.top - aTop, r.bottom - aTop]); }); })(art);
+    return out.sort(function (a, b) { return a[0] - b[0]; });
+  }
+  /* 一段里每一行的字和位置（找落款用；只细看带冒号或「章」字的段） */
+  function paraLines(win, p, aTop) {
+    var s = p.textContent; if (!/[:：章]/.test(s) || s.length > 400) { var r0 = p.getBoundingClientRect(); return s.trim() ? [{ text: s.slice(0, 400), xs: [r0.left], end: r0.right, y: r0.top - aTop + Math.min(r0.height, 20) / 2, h: 14 }] : []; }
+    var w = win.document.createTreeWalker(p, 4), n, g = win.document.createRange(), rows = []; while ((n = w.nextNode())) for (var i = 0; i < n.data.length; i++) { g.setStart(n, i); g.setEnd(n, i + 1); var r = g.getBoundingClientRect(); if (!r.height) continue; var y = r.top + r.height / 2 - aTop, l = rows[rows.length - 1]; if (!l || Math.abs(l.y - y) > r.height * .6) rows.push(l = { text: '', xs: [], y: y, h: r.height, end: 0 }); l.text += n.data[i]; l.xs.push(r.left); l.end = r.right; }
+    return rows;
+  }
+  function docxPage(sec, css, W, H, y0, y1, zoom, idx) {
+    /* 只留这一页要的那一截：正文包一层、往上推，页眉页脚照原样 */
+    sec.style.cssText += ';margin:0;box-shadow:none;overflow:hidden;min-height:0;height:' + H + 'px'; var art = sec.querySelector('article'), box = document.createElement('div'); box.setAttribute('style', 'flex:0 0 auto;overflow:hidden;margin-bottom:auto;position:relative;z-index:1;height:' + (y1 - y0).toFixed(2) + 'px'); art.parentNode.insertBefore(box, art); box.appendChild(art); if (y0) art.style.marginTop = -y0 + 'px';
+    var markup = null, pg = { wMm: W * 25.4 / 96, hMm: H * 25.4 / 96, text: [], lines: async function () { return pg.text; }, draw: async function (px) {
+      if (!markup) { var root = document.createElement('div'), st = document.createElement('style'); root.className = 'docx-wrapper'; root.setAttribute('style', 'display:block;padding:0;background:#fff;width:' + W + 'px'); st.textContent = css; root.appendChild(st); root.appendChild(sec); markup = new XMLSerializer().serializeToString(root).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ''); sec = null; }
+      var k = fit(W, H, px), w = Math.round(W * k), h = Math.round(H * k), svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><foreignObject x="0" y="0" width="' + w + '" height="' + h + '"><div xmlns="http://www.w3.org/1999/xhtml" style="width:' + W + 'px;height:' + H + 'px;transform:scale(' + k + ');transform-origin:0 0">' + markup + '</div></foreignObject></svg>';
+      var im = new Image(); im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); await (im.decode ? im.decode() : new Promise(function (r, j) { im.onload = r; im.onerror = j; }));
+      var c = mk(w, h, true), t = c.getContext('2d'); t.drawImage(im, 0, 0, w, h); if (!/Chrom/.test(navigator.userAgent)) { await sleep(180); t.fillRect(0, 0, w, h); t.drawImage(im, 0, 0, w, h); } return c;
+    } }; return pg;
+  }
+
+  function open(files, askPw) {
+    files = Array.prototype.slice.call(files); var f = files[0], n = (f.name || '').toLowerCase();
+    if (/\.pdf$/.test(n) || f.type === 'application/pdf') return f.arrayBuffer().then(function (b) { return openPdf(b, f.name || '文件.pdf', askPw); });
+    if (/\.docx$/.test(n) || /wordprocessingml/.test(f.type)) return f.arrayBuffer().then(function (b) { return openDocx(b, f.name || '文件.docx'); });
+    if (/\.(doc|wps|rtf|odt)$/.test(n)) return Promise.reject(new Error('旧版 Word 请先另存为 .docx 或 PDF，再选进来'));
+    if (/\.(xls|xlsx|et|ppt|pptx|dps)$/.test(n)) return Promise.reject(new Error('表格和幻灯片请先另存为 PDF，再选进来'));
+    var im = files.filter(function (x) { return /^image\//.test(x.type) || /\.(png|jpe?g|webp|bmp|gif|hei[cf])$/i.test(x.name || ''); }); if (!im.length) return Promise.reject(new Error('只认 PDF、Word（.docx）和图片')); return openImages(im);
+  }
+
+  /* ───────── 三、找落款处：最后面那一组「供方：／乙方（盖章）：」 ───────── */
+  function spaced(s) { return s.split('|').map(function (w) { return w.split('').join('\\s*'); }).join('|'); }
+  var WHO = '甲方|乙方|丙方|供方|需方|买方|卖方|买受人|出卖人|采购方|销售方|供货方|购货方|委托方|受托方|委托人|受托人|出租方|承租方|出租人|承租人|发包方|承包方|发包人|承包人|借款人|出借人|贷款人|担保人|投标人|招标人|申请人|授权人|承诺人|报价单位|报价方|收款单位|付款单位|单位名称|公司名称|开票单位';
+  var RE = new RegExp('(?:(' + spaced(WHO) + ')\\s*(?:[（(]([^（）()]{0,16})[）)])?|((?:' + spaced('单位|公司|企业|法人|签字|签署') + ')?\\s*(?:' + spaced('盖章|签章|公章') + ')\\s*(?:处)?))\\s*(?:[（(][^（）()]{0,16}[）)])?\\s*[:：]', 'g');
+  var NEAR = new RegExp(spaced('单位地址|地址|委托代理|法定代表|法人代表|授权代表|代表人|代表|负责人|经办人|电话|开户|银行|账号|帐号|税号|日期|签字|盖章|年月日'));
+  async function signs(doc) {
+    var n = doc.pages.length, from = Math.max(0, n - 12), all = [], out = []; for (var i = from; i < n; i++) { var ls = await doc.pages[i].lines(); ls.forEach(function (l) { all.push({ p: i, l: l }); }); }
+    all.forEach(function (a) { var m, hit = []; RE.lastIndex = 0; while ((m = RE.exec(a.l.text))) hit.push(m); hit.forEach(function (m, k) { if (a.l.xs.length < 2) return; var e = m.index + m[0].length, stop = k + 1 < hit.length ? hit[k + 1].index : a.l.text.length, rest = a.l.text.slice(e, stop).replace(/[\s_＿—\-　]/g, ''), seal = /章/.test(m[0].replace(/\s/g, '')), near = all.filter(function (b) { return b.p === a.p && b.l.y > a.l.y + 1 && b.l.y < a.l.y + 62 && NEAR.test(b.l.text); }).length;
+      out.push({ who: (m[1] || m[3] || '盖章处').replace(/\s/g, ''), page: a.p, x: a.l.xs[m.index], x1: e < a.l.xs.length ? a.l.xs[e - 1] + a.l.h * .8 : a.l.end, y: a.l.y, empty: !rest, seal: seal, sc: Math.min(near, 5) * 2 + (seal ? 4 : 0) + (a.p + a.l.y / doc.pages[a.p].hMm) / n * 4 }); }); });
+    if (!out.length) return []; var top = out.slice().sort(function (a, b) { return b.sc - a.sc; })[0]; if (top.sc < 4) return [];
+    var grp = out.filter(function (o) { return o.page === top.page && o.sc > top.sc - 5 && (Math.abs(o.y - top.y) < 9 || (Math.abs(o.x - top.x) < 14 && Math.abs(o.y - top.y) < 95)); }), seen = {};
+    return grp.sort(function (a, b) { return Math.abs(a.y - b.y) < 9 ? a.x - b.x : a.y - b.y; }).filter(function (o) { return seen[o.who] ? false : (seen[o.who] = true); }).slice(0, 4);
+  }
+  /* 章心放哪：写明「盖章」的盖在它后面；只写了哪一方的，压在那一栏头几行上 */
+  function spot(doc, s, w, h) { var p = doc.pages[s.page], cx = s.seal ? s.x1 + Math.max(10, w * .34) : Math.max(s.x + 28, s.x1 + w * .3), cy = s.seal ? s.y + 3 : s.y + 12; return { x: clamp(cx, w / 2 + 4, p.wMm - w / 2 - 4) - w / 2, y: clamp(cy, h / 2 + 4, p.hMm - h / 2 - 4) - h / 2 }; }
+
+  /* ───────── 四、每页上有哪些章（页面显示和导出都用这一份） ───────── */
+  function range(s, n) { s = String(s || '').trim(); var on = {}, i; if (!s) { for (i = 0; i < n; i++) on[i] = 1; } else s.split(/[,，、\s]+/).forEach(function (g) { var m = /^(\d+)(?:\s*[-~－—到]\s*(\d+))?$/.exec(g); if (!m) return; var a = +m[1], b = +(m[2] || m[1]); for (i = Math.min(a, b); i <= Math.max(a, b); i++) if (i >= 1 && i <= n) on[i - 1] = 1; }); return Object.keys(on).map(Number).sort(function (a, b) { return a - b; }); }
+  /* 骑缝章：一枚章竖着切开分给各页；页数多到每条不足 2.5 毫米时，分几叠各盖一枚 */
+  function seamParts(doc, seam) {
+    if (!seam || !seam.on || !seam.url) return []; var ps = range(seam.pages, doc.pages.length), n = ps.length; if (n < 2) return []; var per = Math.max(2, Math.floor(seam.w / 2.5)), g = Math.ceil(n / per), out = [];
+    ps.forEach(function (pi, k) { var gi = Math.floor(k * g / n), a = Math.ceil(gi * n / g), b = Math.ceil((gi + 1) * n / g), m = b - a, q = seam.pad ? .08 : 0, r0 = q + (k - a) / m * (1 - 2 * q), sw = seam.w / m * (1 - 2 * q), p = doc.pages[pi], y = clamp(p.hMm * seam.at - seam.h / 2, 0, Math.max(0, p.hMm - seam.h)), cx = seam.side === 'left' ? 0 : p.wMm - sw; out.push({ page: pi, src: seam.url, x: cx - r0 * seam.w, y: y, w: seam.w, h: seam.h, rot: 0, alpha: seam.alpha === undefined ? 1 : seam.alpha, mul: true, seam: true, clip: { x: cx, y: y, w: sw, h: seam.h } }); });
     return out;
   }
+  function itemsOn(doc, stamps, seam, i) { return stamps.filter(function (s) { return s.page === i; }).map(function (s) { return { src: s.url, x: s.x, y: s.y, w: s.w, h: s.h, rot: s.rot || 0, alpha: s.alpha === undefined ? 1 : s.alpha, mul: s.kind !== 'text', grain: s.grain || 0 }; }).concat(seamParts(doc, seam).filter(function (s) { return s.page === i; })); }
+  /* 斑驳（默认 0）：按固定种子掉一点墨 */
+  async function ink(it) { if (!it.grain) return it.src; var key = 'g' + it.grain + it.src; if (pics[key]) return pics[key]; var im = await pic(it.src), c = mk(im.naturalWidth, im.naturalHeight), t = c.getContext('2d'); t.drawImage(im, 0, 0); var d = t.getImageData(0, 0, c.width, c.height), a = d.data, s = 20261224; for (var i = 3; i < a.length; i += 4) { if (!a[i]) continue; s = (s * 1664525 + 1013904223) >>> 0; var r = (s >>> 16) / 65535; a[i] = a[i] * (r < it.grain * .65 ? .28 + r : 1 - r * it.grain * .45); } t.putImageData(d, 0, 0); return (pics[key] = c.toDataURL('image/png')); }
 
-  function loadImageEl(src) {
-    return new Promise(function (resolve, reject) {
-      var img = new Image();
-      img.onload = function () { resolve(img); };
-      img.onerror = function () { reject(new Error('图片加载失败')); };
-      img.src = src;
-    });
+  /* ───────── 五、导出 ───────── */
+  function sheetPx(p) { return Math.round(p.wMm / 25.4 * 300); }
+  async function merged(doc, i, stamps, seam, px, scan) {
+    var p = doc.pages[i], c = await p.draw(px), t = c.getContext('2d'), k = c.width / p.wMm, its = itemsOn(doc, stamps, seam, i);
+    for (var j = 0; j < its.length; j++) { var it = its[j], im = await pic(await ink(it)); t.save(); t.imageSmoothingEnabled = true; t.imageSmoothingQuality = 'high'; if (it.clip) { t.beginPath(); t.rect(it.clip.x * k, it.clip.y * k, it.clip.w * k, it.clip.h * k); t.clip(); } t.globalAlpha = it.alpha; t.globalCompositeOperation = it.mul ? 'multiply' : 'source-over'; t.translate((it.x + it.w / 2) * k, (it.y + it.h / 2) * k); t.rotate(it.rot * Math.PI / 180); t.drawImage(im, -it.w / 2 * k, -it.h / 2 * k, it.w * k, it.h * k); t.restore(); }
+    if (scan) { t.save(); t.globalCompositeOperation = 'multiply'; t.fillStyle = '#fbfaf6'; t.fillRect(0, 0, c.width, c.height); t.restore(); }
+    return c;
   }
+  /* JPEG 原图能不能直接放进 PDF：带转向标记的不行 */
+  function upright(b) { if (b[0] !== 255 || b[1] !== 216) return false; for (var i = 2; i + 9 < b.length;) { if (b[i] !== 255) return true; var m = b[i + 1], n = b[i + 2] * 256 + b[i + 3]; if (m === 0xE1 && b[i + 4] === 69 && b[i + 5] === 120) { var o = i + 10, le = b[o] === 73, u = function (p, k) { var v = 0; for (var q = 0; q < k; q++) v += b[p + q] * Math.pow(256, le ? q : k - 1 - q); return v; }, d = o + u(o + 4, 4), c = u(d, 2); for (var q = 0; q < c; q++) if (u(d + 2 + q * 12, 2) === 0x112) return u(d + 10 + q * 12, 2) === 1; return true; } if (m === 0xDA) return true; i += 2 + n; } return true; }
 
-  /* ── 1. 本机浏览器印章夹（IndexedDB 主存储 + localStorage 兜底，绝不上传网络） ── */
-  var DB_NAME = 'SealStudioLocalVault_v1';
-  var STORE_NAME = 'seals';
-  var LS_FALLBACK_KEY = 'seal_studio_vault_v1';
-
-  function openVaultDb() {
-    return new Promise(function (resolve, reject) {
-      if (!global.indexedDB) return reject(new Error('no_idb'));
-      var req = global.indexedDB.open(DB_NAME, 1);
-      req.onupgradeneeded = function (e) {
-        var db = e.target.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-        }
-      };
-      req.onsuccess = function (e) { resolve(e.target.result); };
-      req.onerror = function () { reject(req.error || new Error('idb_err')); };
-    });
-  }
-
-  var SealVault = {
-    list: async function () {
-      try {
-        var db = await openVaultDb();
-        return await new Promise(function (resolve, reject) {
-          var tx = db.transaction(STORE_NAME, 'readonly');
-          var req = tx.objectStore(STORE_NAME).getAll();
-          req.onsuccess = function () {
-            var arr = (req.result || []).slice().sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
-            resolve(arr);
-          };
-          req.onerror = function () { reject(req.error); };
-        });
-      } catch (_) {
-        try {
-          return JSON.parse(localStorage.getItem(LS_FALLBACK_KEY) || '[]');
-        } catch (__) {
-          return [];
-        }
+  async function toPdf(doc, stamps, seam, say) {
+    var P = await need('pdflib'), src = null, n = doc.pages.length; if (doc.kind === 'pdf' && !doc.locked) { try { src = await P.PDFDocument.load(doc.raw, { updateMetadata: false }); if (src.getPageCount() !== n) src = null; } catch (e) { src = null; } }
+    var out = src || await P.PDFDocument.create(), emb = {}, gs = {};
+    for (var i = 0; i < n; i++) {
+      var p = doc.pages[i], pg, at; if (say) say((i + .3) / n);
+      if (src) { pg = src.getPage(i); at = (function (vp) { return function (x, y) { return vp.convertToPdfPoint(x * PT, y * PT); }; })(p.vp); }
+      else {
+        var w = p.wMm * PT, h = p.hMm * PT, bytes = null; if (p.file && /jpe?g/i.test(p.file.type)) { bytes = new Uint8Array(await p.file.arrayBuffer()); if (!upright(bytes)) bytes = null; }
+        if (!bytes) { var c = await p.draw(p.natural ? Math.min(p.natural, 3600) : sheetPx(p)); bytes = await toBytes(c, 'image/jpeg', .95); drop(c); }
+        pg = out.addPage([w, h]); pg.drawImage(await out.embedJpg(bytes), { x: 0, y: 0, width: w, height: h }); at = (function (h) { return function (x, y) { return [x * PT, h - y * PT]; }; })(h);
       }
-    },
-    save: async function (item) {
-      var record = {
-        id: item.id || ('seal_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
-        name: item.name || '提取印章',
-        dataUrl: item.dataUrl,
-        widthMm: Number(item.widthMm) || 42,
-        heightMm: Number(item.heightMm) || 42,
-        preset: item.preset || 'official_42',
-        createdAt: item.createdAt || Date.now()
-      };
-      try {
-        var db = await openVaultDb();
-        await new Promise(function (resolve, reject) {
-          var tx = db.transaction(STORE_NAME, 'readwrite');
-          tx.objectStore(STORE_NAME).put(record);
-          tx.oncomplete = function () { resolve(); };
-          tx.onerror = function () { reject(tx.error); };
-        });
-      } catch (_) {
-        var cur = await SealVault.list();
-        var filtered = cur.filter(function (x) { return x.id !== record.id; });
-        filtered.unshift(record);
-        try { localStorage.setItem(LS_FALLBACK_KEY, JSON.stringify(filtered.slice(0, 20))); } catch (__) {}
-      }
-      return record;
-    },
-    remove: async function (id) {
-      try {
-        var db = await openVaultDb();
-        await new Promise(function (resolve, reject) {
-          var tx = db.transaction(STORE_NAME, 'readwrite');
-          tx.objectStore(STORE_NAME).delete(id);
-          tx.oncomplete = function () { resolve(); };
-          tx.onerror = function () { reject(tx.error); };
-        });
-      } catch (_) {
-        var cur = await SealVault.list();
-        try {
-          localStorage.setItem(LS_FALLBACK_KEY, JSON.stringify(cur.filter(function (x) { return x.id !== id; })));
-        } catch (__) {}
-      }
-    },
-    clearAll: async function () {
-      try {
-        var db = await openVaultDb();
-        await new Promise(function (resolve, reject) {
-          var tx = db.transaction(STORE_NAME, 'readwrite');
-          tx.objectStore(STORE_NAME).clear();
-          tx.oncomplete = function () { resolve(); };
-          tx.onerror = function () { reject(tx.error); };
-        });
-      } catch (_) {}
-      try { localStorage.removeItem(LS_FALLBACK_KEY); } catch (__) {}
+      var its = itemsOn(doc, stamps, seam, i); for (var j = 0; j < its.length; j++) { var it = its[j], u = await ink(it); if (!emb[u]) emb[u] = await out.embedPng(urlBytes(u)); place(P, out, pg, emb[u], it, at, gs); }
+      if (say) say((i + 1) / n); if (i % 3 === 2) await sleep(0);
     }
-  };
+    return new Blob([await out.save()], { type: 'application/pdf' });
+  }
+  /* 章单独一层、正片叠底。三个角各自换算成 PDF 坐标，再合成一个变换：转过的页、裁过边的页照样对 */
+  function place(P, out, pg, im, it, at, gs) {
+    var a = it.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), cx = it.x + it.w / 2, cy = it.y + it.h / 2; function cor(u, v) { var dx = (u - .5) * it.w, dy = (v - .5) * it.h; return at(cx + dx * c - dy * s, cy + dx * s + dy * c); }
+    var o = cor(0, 1), r = cor(1, 1), t = cor(0, 0), key = it.mul + '' + it.alpha; if (!gs[key]) gs[key] = out.context.register(out.context.obj({ Type: 'ExtGState', BM: it.mul ? 'Multiply' : 'Normal', ca: it.alpha, CA: it.alpha }));
+    var ops = [P.pushGraphicsState()]; if (it.clip) { var k = it.clip, q = [at(k.x, k.y), at(k.x + k.w, k.y), at(k.x + k.w, k.y + k.h), at(k.x, k.y + k.h)]; ops.push(P.moveTo(q[0][0], q[0][1]), P.lineTo(q[1][0], q[1][1]), P.lineTo(q[2][0], q[2][1]), P.lineTo(q[3][0], q[3][1]), P.closePath(), P.clip(), P.endPath()); }
+    ops.push(P.setGraphicsState(pg.node.newExtGState('SealGs', gs[key])), P.concatTransformationMatrix(r[0] - o[0], r[1] - o[1], t[0] - o[0], t[1] - o[1], o[0], o[1]), P.drawObject(pg.node.newXObject('Seal', im.ref)), P.popGraphicsState()); pg.pushOperators.apply(pg, ops);
+  }
+  async function toScan(doc, stamps, seam, say) {
+    var P = await need('pdflib'), out = await P.PDFDocument.create(), n = doc.pages.length;
+    for (var i = 0; i < n; i++) { var p = doc.pages[i], c = await merged(doc, i, stamps, seam, sheetPx(p), true), b = await toBytes(c, 'image/jpeg', .88), w = p.wMm * PT, h = p.hMm * PT, pg = out.addPage([w, h]); drop(c); pg.drawImage(await out.embedJpg(b), { x: 0, y: 0, width: w, height: h }); if (say) say((i + 1) / n); await sleep(0); }
+    return new Blob([await out.save()], { type: 'application/pdf' });
+  }
+  async function toImages(doc, stamps, seam, say) {
+    var n = doc.pages.length, jpg = doc.kind === 'image', type = jpg ? 'image/jpeg' : 'image/png', list = []; for (var i = 0; i < n; i++) { var p = doc.pages[i], c = await merged(doc, i, stamps, seam, Math.max(p.natural || 0, sheetPx(p)), false); list.push(await toBlob(c, type, .95)); drop(c); if (say) say((i + 1) / n); await sleep(0); }
+    var ext = jpg ? 'jpg' : 'png'; if (n === 1) return { blob: list[0], ext: ext, shots: list };
+    var Z = await need('zip'), z = new Z(); list.forEach(function (b, i) { z.file('第' + (i + 1) + '页.' + ext, b); }); return { blob: await z.generateAsync({ type: 'blob' }), ext: 'zip', shots: list };
+  }
+  /* 转好角度、切好边、调好浓淡的一小张图（放进 Word 用） */
+  async function bake(it, k) { var im = await pic(await ink(it)), a = it.rot * Math.PI / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a)), b = it.clip || { w: it.w * c + it.h * s, h: it.w * s + it.h * c }; if (!it.clip) { b.x = it.x + it.w / 2 - b.w / 2; b.y = it.y + it.h / 2 - b.h / 2; } var cv = mk(b.w * k, b.h * k), t = cv.getContext('2d'); t.imageSmoothingQuality = 'high'; t.globalAlpha = it.alpha; t.translate((it.x + it.w / 2 - b.x) * k, (it.y + it.h / 2 - b.y) * k); t.rotate(a); t.drawImage(im, -it.w / 2 * k, -it.h / 2 * k, it.w * k, it.h * k); var u = await toBytes(cv, 'image/png'); drop(cv); return { bytes: u, x: b.x, y: b.y, w: b.w, h: b.h }; }
 
-  /* ── 2. PDF / Word (.docx) / 多图片载入器 ── */
-  function ensurePdfWorker() {
-    if (global.pdfjsLib && !global.pdfjsLib.GlobalWorkerOptions.workerSrc) {
-      global.pdfjsLib.GlobalWorkerOptions.workerSrc = 'assets/seal/vendor/pdf.worker.min.js';
-    }
+  async function toDocx(doc, stamps, seam) {
+    var Z = await need('zip'), zip = await Z.loadAsync(doc.raw), dp = new DOMParser(), xs = new XMLSerializer(), W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', RT = 'http://schemas.openxmlformats.org/package/2006/relationships', CT = 'http://schemas.openxmlformats.org/package/2006/content-types';
+    var ct = dp.parseFromString(await zip.file('[Content_Types].xml').async('string'), 'application/xml'); if (!Array.prototype.some.call(ct.getElementsByTagNameNS(CT, 'Default'), function (d) { return (d.getAttribute('Extension') || '').toLowerCase() === 'png'; })) { var df = ct.createElementNS(CT, 'Default'); df.setAttribute('Extension', 'png'); df.setAttribute('ContentType', 'image/png'); ct.documentElement.insertBefore(df, ct.documentElement.firstChild); zip.file('[Content_Types].xml', xs.serializeToString(ct)); }
+    var rp = 'word/_rels/document.xml.rels', rf = zip.file(rp), rel = dp.parseFromString(rf ? await rf.async('string') : '<Relationships xmlns="' + RT + '"/>', 'application/xml'), x = dp.parseFromString(await zip.file('word/document.xml').async('string'), 'application/xml'), body = x.getElementsByTagNameNS(W, 'body')[0];
+    var ps = bodyParas(x), same = ps.length === doc.paras.length; if (!ps.length) { var np = x.createElementNS(W, 'w:p'); body.insertBefore(np, body.firstChild); ps = [np]; }
+    var id = 90000, no = 0; Array.prototype.forEach.call(x.getElementsByTagName('wp:docPr'), function (d) { id = Math.max(id, +d.getAttribute('id') || 0); });
+    for (var i = 0; i < doc.pages.length; i++) { var its = itemsOn(doc, stamps, seam, i); for (var j = 0; j < its.length; j++) {
+      var it = its[j], b = await bake(it, Math.min(24, 1100 / Math.max(it.w, it.h))), host = null, fromY = 'page', dy = b.y, cy = b.y + b.h / 2; no++; id++;
+      /* 钉在离章最近的那一段上：对方电脑里排版有出入，章也跟着落款走。骑缝章钉在页上 */
+      if (same) { var best = 1e9; doc.paras.forEach(function (q, k) { if (q.page !== i) return; var d = it.seam ? k * 1e-3 + (q.cell ? 500 : 0) : Math.abs(q.y - cy) + (q.cell ? 60 : 0); if (d < best) { best = d; host = k; } }); if (host !== null && !it.seam) { fromY = 'paragraph'; dy = b.y - doc.paras[host].y; } }
+      if (host === null) host = i === 0 ? 0 : i === doc.pages.length - 1 ? ps.length - 1 : clamp(Math.floor(i / doc.pages.length * ps.length), 0, ps.length - 1);
+      var file = 'seal_' + no + '_' + Date.now().toString(36) + '.png', rid = 'rIdSeal' + no + Date.now().toString(36), r = rel.createElementNS(RT, 'Relationship'); zip.file('word/media/' + file, b.bytes); r.setAttribute('Id', rid); r.setAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image'); r.setAttribute('Target', 'media/' + file); rel.documentElement.appendChild(r);
+      var ex = Math.round(b.w * EMU), ey = Math.round(b.h * EMU), art = function (from, y, behind) { return '<w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="' + (251650000 + no) + '" behindDoc="' + behind + '" locked="0" layoutInCell="0" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>' + Math.round(b.x * EMU) + '</wp:posOffset></wp:positionH><wp:positionV relativeFrom="' + from + '"><wp:posOffset>' + Math.round(y * EMU) + '</wp:posOffset></wp:positionV><wp:extent cx="' + ex + '" cy="' + ey + '"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="' + id + '" name="印章 ' + no + '"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="' + id + '" name="' + file + '"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="' + rid + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + ex + '" cy="' + ey + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing>'; };
+      /* Word 和 WPS 认第一种：钉在落款那一段，衬在字下面。微信、苹果的预览只会看第二种：按整页定位，浮在上面 */
+      var run = '<w:r xmlns:w="' + W + '" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:rPr><w:noProof/></w:rPr><mc:AlternateContent><mc:Choice Requires="wp14">' + art(fromY, dy, it.mul ? 1 : 0) + '</mc:Choice><mc:Fallback>' + art('page', b.y, 0) + '</mc:Fallback></mc:AlternateContent></w:r>';
+      ps[host].appendChild(x.importNode(dp.parseFromString(run, 'application/xml').documentElement, true));
+    } }
+    zip.file(rp, xs.serializeToString(rel)); zip.file('word/document.xml', xs.serializeToString(x));
+    return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE' });
   }
 
-  async function loadPdfDocument(arrayBuffer, fileName) {
-    ensurePdfWorker();
-    var rawCopy = new Uint8Array(arrayBuffer.slice(0));
-    var pdfInput = new Uint8Array(arrayBuffer.slice(0));
-    var loadingTask = global.pdfjsLib.getDocument({ data: pdfInput });
-    var pdf = await loadingTask.promise;
-    var pages = [];
+  /* 日期、文字：画成一小张透明图，跟章走同一条路 */
+  function textArt(s, mm, color) { var k = 24, f = 'normal ' + Math.round(mm * k) + 'px ' + SONG.map(function (n) { return '"' + n + '"'; }).join(',') + ',serif', t = mk(8, 8).getContext('2d'); t.font = f; var w = Math.max(10, t.measureText(s).width) + mm * k * .3, h = mm * k * 1.4, c = mk(w, h); t = c.getContext('2d'); t.font = f; t.fillStyle = color || '#1b1d21'; t.textBaseline = 'middle'; t.fillText(s, mm * k * .15, h * .52); return { url: c.toDataURL('image/png'), w: c.width / k, h: c.height / k }; }
 
-    for (var i = 1; i <= pdf.numPages; i++) {
-      var page = await pdf.getPage(i);
-      var vp1 = page.getViewport({ scale: 1.0 });
-      var renderScale = clamp(1600 / Math.max(vp1.width, vp1.height), 1.6, 2.4);
-      var vpHi = page.getViewport({ scale: renderScale });
-
-      var canvas = document.createElement('canvas');
-      canvas.width = Math.round(vpHi.width);
-      canvas.height = Math.round(vpHi.height);
-      var ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      await page.render({ canvasContext: ctx, viewport: vpHi }).promise;
-
-      // 生成缩略图
-      var thumbC = document.createElement('canvas');
-      var tk = 160 / Math.max(canvas.width, canvas.height);
-      thumbC.width = Math.max(1, Math.round(canvas.width * tk));
-      thumbC.height = Math.max(1, Math.round(canvas.height * tk));
-      thumbC.getContext('2d').drawImage(canvas, 0, 0, thumbC.width, thumbC.height);
-
-      pages.push({
-        index: i - 1,
-        widthPt: vp1.width,
-        heightPt: vp1.height,
-        widthMm: vp1.width * MM_PER_PT,
-        heightMm: vp1.height * MM_PER_PT,
-        canvas: canvas,
-        thumbDataUrl: thumbC.toDataURL('image/jpeg', 0.78)
-      });
-    }
-
-    return {
-      kind: 'pdf',
-      fileName: fileName || '文档.pdf',
-      baseName: String(fileName || '文档').replace(/\.[^.]+$/, ''),
-      rawBytes: rawCopy,
-      pages: pages
-    };
-  }
-
-  async function renderSinglePdfPageToCanvas(arrayBuffer, pageNumber) {
-    ensurePdfWorker();
-    var pdf = await global.pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer.slice(0)) }).promise;
-    var pNum = clamp(pageNumber || 1, 1, pdf.numPages);
-    var page = await pdf.getPage(pNum);
-    var vp1 = page.getViewport({ scale: 1.0 });
-    var scale = clamp(1800 / Math.max(vp1.width, vp1.height), 1.8, 2.8);
-    var vp = page.getViewport({ scale: scale });
-    var canvas = document.createElement('canvas');
-    canvas.width = Math.round(vp.width);
-    canvas.height = Math.round(vp.height);
-    var ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvasContext: ctx, viewport: vp }).promise;
-    return { canvas: canvas, numPages: pdf.numPages, pageNumber: pNum };
-  }
-
-  async function loadDocxDocument(arrayBuffer, fileName, mountContainer) {
-    var rawCopy = new Uint8Array(arrayBuffer.slice(0));
-    var zip = await global.JSZip.loadAsync(rawCopy);
-    var widthMm = 210, heightMm = 297;
-
-    var docXmlFile = zip.file('word/document.xml');
-    if (docXmlFile) {
-      var xmlStr = await docXmlFile.async('string');
-      var mSz = /<w:pgSz\b[^>]*>/i.exec(xmlStr);
-      if (mSz) {
-        var mw = /\bw:w="(\d+)"/i.exec(mSz[0]);
-        var mh = /\bw:h="(\d+)"/i.exec(mSz[0]);
-        if (mw && mh) {
-          widthMm = Math.max(80, Number(mw[1]) * MM_PER_TWIP);
-          heightMm = Math.max(80, Number(mh[1]) * MM_PER_TWIP);
-        }
-      }
-    }
-
-    mountContainer.innerHTML = '';
-    mountContainer.classList.add('docx-mount');
-    await global.docx.renderAsync(rawCopy.buffer.slice(0), mountContainer, null, {
-      className: 'docx',
-      inWrapper: true,
-      ignoreWidth: false,
-      ignoreHeight: false,
-      ignoreFonts: false,
-      breakPages: true,
-      useBase64URL: true
-    });
-
-    var sections = Array.prototype.slice.call(mountContainer.querySelectorAll('section.docx'));
-    if (!sections.length) {
-      throw new Error('未能解析该 Word 文档页面，请检查是否为标准 .docx 格式');
-    }
-
-    var pages = sections.map(function (sec, idx) {
-      sec.style.position = 'relative';
-      var rectW = sec.offsetWidth || Math.round(widthMm * 3.78);
-      var rectH = sec.offsetHeight || Math.round(heightMm * 3.78);
-      var pageH_Mm = rectH > 120 ? (widthMm * (rectH / rectW)) : heightMm;
-
-      // 生成简易页码缩略图
-      var tc = document.createElement('canvas');
-      tc.width = 112; tc.height = 158;
-      var tctx = tc.getContext('2d');
-      tctx.fillStyle = '#ffffff';
-      tctx.fillRect(0, 0, 112, 158);
-      tctx.fillStyle = '#d4cfc5';
-      for (var r = 18; r < 138; r += 12) {
-        tctx.fillRect(14, r, r % 24 === 0 ? 60 : 82, 3);
-      }
-      tctx.fillStyle = '#8b929e';
-      tctx.font = 'bold 13px sans-serif';
-      tctx.fillText('Word 第 ' + (idx + 1) + ' 页', 16, 146);
-
-      return {
-        index: idx,
-        widthMm: widthMm,
-        heightMm: pageH_Mm,
-        domSection: sec,
-        basePxWidth: rectW,
-        basePxHeight: rectH,
-        thumbDataUrl: tc.toDataURL('image/png')
-      };
-    });
-
-    return {
-      kind: 'docx',
-      fileName: fileName || '合同.docx',
-      baseName: String(fileName || '合同').replace(/\.[^.]+$/, ''),
-      rawBytes: rawCopy,
-      defaultWidthMm: widthMm,
-      defaultHeightMm: heightMm,
-      pages: pages
-    };
-  }
-
-  async function loadImageDocuments(files) {
-    var list = Array.prototype.slice.call(files || []);
-    var pages = [];
-    for (var i = 0; i < list.length; i++) {
-      var f = list[i];
-      var url = await new Promise(function (res, rej) {
-        var fr = new FileReader();
-        fr.onload = function () { res(fr.result); };
-        fr.onerror = function () { rej(new Error('读取图片失败')); };
-        fr.readAsDataURL(f);
-      });
-      var img = await loadImageEl(url);
-      var canvas = document.createElement('canvas');
-      canvas.width = img.naturalWidth || img.width;
-      canvas.height = img.naturalHeight || img.height;
-      canvas.getContext('2d').drawImage(img, 0, 0);
-
-      // 默认按 A4 宽度 210mm 映射物理尺寸（横向图按 297mm）
-      var baseW_Mm = canvas.width > canvas.height * 1.15 ? 297 : 210;
-      var baseH_Mm = baseW_Mm * (canvas.height / Math.max(1, canvas.width));
-
-      var tc = document.createElement('canvas');
-      var tk = 160 / Math.max(canvas.width, canvas.height);
-      tc.width = Math.max(1, Math.round(canvas.width * tk));
-      tc.height = Math.max(1, Math.round(canvas.height * tk));
-      tc.getContext('2d').drawImage(canvas, 0, 0, tc.width, tc.height);
-
-      pages.push({
-        index: i,
-        widthMm: baseW_Mm,
-        heightMm: baseH_Mm,
-        canvas: canvas,
-        thumbDataUrl: tc.toDataURL('image/jpeg', 0.8)
-      });
-    }
-
-    var firstName = (list[0] && list[0].name) || '图片文档.png';
-    return {
-      kind: 'image',
-      fileName: list.length > 1 ? (firstName.replace(/\.[^.]+$/, '') + '等' + list.length + '页') : firstName,
-      baseName: firstName.replace(/\.[^.]+$/, ''),
-      pages: pages
-    };
-  }
-
-  /* ── 3. 生成双页纯虚构示例购销合同 PDF（方便一键体验普通章 + 跨页骑缝章 + 文字补填） ── */
-  async function buildDemoContractPdfBytes() {
-    var pdfDoc = await global.PDFLib.PDFDocument.create();
-    for (var p = 0; p < 2; p++) {
-      var c = document.createElement('canvas');
-      c.width = 1240; c.height = 1754; // ~150 DPI A4
-      var ctx = c.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, c.width, c.height);
-      ctx.fillStyle = '#1c1e22';
-
-      if (p === 0) {
-        ctx.font = 'bold 46px "Songti SC", "Noto Serif CJK SC", serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('产 品 购 销 合 同（示例模板）', c.width / 2, 145);
-
-        ctx.textAlign = 'left';
-        ctx.font = '24px "Songti SC", "Noto Serif CJK SC", serif';
-        ctx.fillText('供方（甲方）：星海示例精密机械有限公司', 110, 235);
-        ctx.fillText('合同编号：DEMO-HT-20261224', 760, 235);
-        ctx.fillText('需方（乙方）：远航示例通用设备有限公司', 110, 285);
-        ctx.fillText('签订日期：2026 年 12 月 24 日', 760, 285);
-
-        ctx.fillText('一、产品名称、规格型号、数量及金额（示例参数）：', 110, 365);
-
-        // 表格
-        var tx = 110, ty = 395, tw = 1020, rh = 68;
-        var cols = [0, 320, 560, 720, 870, 1020];
-        var rows = [
-          ['产品名称', '规格型号', '数量', '单价（元）', '小计（元）'],
-          ['精密传动组件（演示项）', 'XH-A100 标准型', '10 套', '1,200.00', '12,000.00'],
-          ['密封缓冲衬套（演示项）', 'XH-B200 增强型', '50 件', '160.00', '8,000.00'],
-          ['合计金额（大写）', '人民币贰万元整（示例数据，非真实交易）', '', '', '20,000.00']
-        ];
-        ctx.strokeStyle = '#33363d';
-        ctx.lineWidth = 2;
-        for (var r = 0; r <= rows.length; r++) {
-          ctx.beginPath();
-          ctx.moveTo(tx, ty + r * rh);
-          ctx.lineTo(tx + tw, ty + r * rh);
-          ctx.stroke();
-        }
-        for (var ci = 0; ci < cols.length; ci++) {
-          ctx.beginPath();
-          ctx.moveTo(tx + cols[ci], ty);
-          ctx.lineTo(tx + cols[ci], ty + (ci >= 2 && ci <= 3 ? 3 * rh : 4 * rh));
-          ctx.stroke();
-        }
-        for (var rr = 0; rr < rows.length; rr++) {
-          ctx.font = rr === 0 ? 'bold 22px "PingFang SC", sans-serif' : '22px "Songti SC", serif';
-          for (var cc = 0; cc < 5; cc++) {
-            if (rr === 3 && (cc === 2 || cc === 3)) continue;
-            ctx.fillText(rows[rr][cc], tx + cols[cc] + 16, ty + rr * rh + 43);
-          }
-        }
-
-        var clauses1 = [
-          '二、交货方式：按需方指定地址物流送达，运输费用由供方承担。',
-          '三、交货期限：合同生效后 5 个工作日内安排出库发货。',
-          '四、结算方式：合同签订并盖章生效后，按双方约定节点对公结算。',
-          '五、质量与验收：按原厂出厂检验标准执行，质保期为壹拾贰个月。',
-          '（以下接第 2 页签署栏，可同时测试右侧跨页骑缝章与末页落款盖章）'
-        ];
-        ctx.font = '24px "Songti SC", "Noto Serif CJK SC", serif';
-        for (var k = 0; k < clauses1.length; k++) {
-          ctx.fillText(clauses1[k], 110, 760 + k * 82);
-        }
-      } else {
-        ctx.font = '24px "Songti SC", "Noto Serif CJK SC", serif';
-        var clauses2 = [
-          '六、变更与解除：本合同签订后任何一方不得擅自变更，确需变更应书面协商一致。',
-          '七、争议解决：履行中如发生争议，由双方友好协商；协商不成的，依法向有管辖权法院起诉。',
-          '八、生效条款：本合同一式两份，双方签字盖章（含骑缝章）后生效，扫描件具有同等效力。'
-        ];
-        for (var k2 = 0; k2 < clauses2.length; k2++) {
-          ctx.fillText(clauses2[k2], 110, 175 + k2 * 86);
-        }
-
-        // 双方盖章落款框
-        ctx.strokeStyle = '#c8ccd4';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(110, 520, 480, 420);
-        ctx.strokeRect(650, 520, 480, 420);
-
-        ctx.font = 'bold 25px "Songti SC", serif';
-        ctx.fillText('供方（盖章处）：', 140, 580);
-        ctx.fillText('需方（盖章处）：', 680, 580);
-
-        ctx.font = '23px "Songti SC", serif';
-        ctx.fillText('单位名称：星海示例精密机械有限公司', 140, 650);
-        ctx.fillText('授权代表：________________', 140, 730);
-        ctx.fillText('签署日期：2026 年 12 月 24 日', 140, 810);
-
-        ctx.fillText('单位名称：远航示例通用设备有限公司', 680, 650);
-        ctx.fillText('授权代表：________________', 680, 730);
-        ctx.fillText('签署日期：2026 年 12 月 24 日', 680, 810);
-      }
-
-      ctx.fillStyle = '#8a909c';
-      ctx.font = '20px "PingFang SC", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('第 ' + (p + 1) + ' 页 / 共 2 页', c.width / 2, 1680);
-
-      var jpgUrl = c.toDataURL('image/jpeg', 0.92);
-      var emb = await pdfDoc.embedJpg(dataUrlToUint8(jpgUrl));
-      var page = pdfDoc.addPage([595.28, 841.89]);
-      page.drawImage(emb, { x: 0, y: 0, width: 595.28, height: 841.89 });
-    }
-    return await pdfDoc.save();
-  }
-
-  /* ── 4. 跨页骑缝章切片几何纯函数 ── */
-  function parsePageRange(rangeStr, totalPages) {
-    if (!rangeStr || !String(rangeStr).trim() || String(rangeStr).trim() === 'all') {
-      var all = [];
-      for (var i = 0; i < totalPages; i++) all.push(i);
-      return all;
-    }
-    var set = {};
-    var parts = String(rangeStr).split(/[,，\s]+/);
-    for (var p = 0; p < parts.length; p++) {
-      var seg = parts[p].trim();
-      if (!seg) continue;
-      var m = /^(\d+)\s*-\s*(\d+)$/.exec(seg);
-      if (m) {
-        var a = parseInt(m[1], 10), b = parseInt(m[2], 10);
-        var lo = Math.min(a, b), hi = Math.max(a, b);
-        for (var k = lo; k <= hi; k++) {
-          if (k >= 1 && k <= totalPages) set[k - 1] = true;
-        }
-      } else if (/^\d+$/.test(seg)) {
-        var v = parseInt(seg, 10);
-        if (v >= 1 && v <= totalPages) set[v - 1] = true;
-      }
-    }
-    return Object.keys(set).map(Number).sort(function (x, y) { return x - y; });
-  }
-
-  function computeSeamSlices(seamCfg, pagesMeta) {
-    if (!seamCfg || !seamCfg.enabled || !seamCfg.sealDataUrl || !pagesMeta || pagesMeta.length < 1) {
-      return [];
-    }
-    var targetPages = parsePageRange(seamCfg.pageRange, pagesMeta.length);
-    if (!targetPages.length) return [];
-
-    var count = targetPages.length;
-    var wTotal = Number(seamCfg.widthMm) || 42;
-    var hTotal = Number(seamCfg.heightMm) || 42;
-    var yRatio = clamp((Number(seamCfg.yPercent) || 50) / 100, 0.05, 0.95);
-    var side = seamCfg.side === 'left' ? 'left' : 'right';
-
-    // padEdge: 首尾留边防碎块模式（章体左右各留 8% 不切极窄丝）
-    var padRatio = seamCfg.padEdge ? 0.08 : 0;
-    var usableSpan = 1 - padRatio * 2;
-
-    return targetPages.map(function (pageIdx, orderIdx) {
-      var pm = pagesMeta[pageIdx];
-      var r0 = count === 1 ? 0 : (padRatio + (orderIdx / count) * usableSpan);
-      var r1 = count === 1 ? 1 : (padRatio + ((orderIdx + 1) / count) * usableSpan);
-      var sliceW = Math.max(1.2, wTotal * (r1 - r0));
-      var yMm = clamp(pm.heightMm * yRatio - hTotal / 2, 0, Math.max(0, pm.heightMm - hTotal));
-      var xMm = side === 'left' ? 0 : Math.max(0, pm.widthMm - sliceW);
-
-      return {
-        pageIndex: pageIdx,
-        orderIndex: orderIdx,
-        totalSlices: count,
-        r0: r0,
-        r1: r1,
-        xMm: xMm,
-        yMm: yMm,
-        wMm: sliceW,
-        hMm: hTotal,
-        side: side,
-        sealDataUrl: seamCfg.sealDataUrl,
-        opacity: seamCfg.opacity != null ? seamCfg.opacity : 0.92,
-        multiply: seamCfg.multiply !== false,
-        mottled: Number(seamCfg.mottled) || 0
-      };
-    });
-  }
-
-  /* ── 5. 印章 / 骑缝切片 / 文字批注高清光栅化（供预览与导出共用单一真相源） ── */
-  function applyMottledGrain(ctx, w, h, strength, seedBase) {
-    if (!strength || strength <= 0.002) return;
-    var id = ctx.getImageData(0, 0, w, h);
-    var d = id.data;
-    var s = (seedBase || 20261224) >>> 0;
-    for (var i = 0; i < d.length; i += 4) {
-      var a = d[i + 3];
-      if (!a) continue;
-      s = (s * 1664525 + 1013904223) >>> 0;
-      var rnd = (s >>> 16) / 65535;
-      // 模拟印泥纤维细微斑驳颗粒
-      if (rnd < strength * 0.65) {
-        d[i + 3] = Math.round(a * (0.28 + rnd));
-      } else {
-        d[i + 3] = Math.round(a * (1 - rnd * strength * 0.45));
-      }
-    }
-    ctx.putImageData(id, 0, 0);
-  }
-
-  async function renderStampBoxToCanvas(item, pxPerMm) {
-    var scale = pxPerMm || 11.81; // 默认 ~300 DPI (300 / 25.4 = 11.81 px/mm)
-    if (item.kind === 'text') {
-      var tw = Math.max(20, Math.round(item.wMm * scale));
-      var th = Math.max(16, Math.round(item.hMm * scale));
-      var tc = document.createElement('canvas');
-      tc.width = tw; tc.height = th;
-      var tctx = tc.getContext('2d');
-      var fsPx = Math.max(12, Math.round((item.fontSizeMm || 4.2) * scale));
-      tctx.fillStyle = item.color || '#1b1d21';
-      tctx.globalAlpha = clamp(item.opacity == null ? 0.96 : item.opacity, 0.1, 1);
-      tctx.font = '500 ' + fsPx + 'px "Songti SC", "PingFang SC", serif';
-      tctx.textBaseline = 'middle';
-      tctx.fillText(item.text || '', 2, th / 2);
-
-      if (Math.abs(item.rotation || 0) > 0.1) {
-        return rotateCanvasExpand(tc, item.rotation, item.wMm, item.hMm);
-      }
-      return { canvas: tc, boxXMm: item.xMm, boxYMm: item.yMm, boxWMm: item.wMm, boxHMm: item.hMm };
-    }
-
-    var img = await loadImageEl(item.dataUrl || item.sealDataUrl);
-    var bw = Math.max(8, Math.round(item.wMm * scale));
-    var bh = Math.max(8, Math.round(item.hMm * scale));
-    var c = document.createElement('canvas');
-    c.width = bw; c.height = bh;
-    var ctx = c.getContext('2d');
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.globalAlpha = clamp(item.opacity == null ? 0.92 : item.opacity, 0.1, 1);
-
-    if (item.r0 != null && item.r1 != null) {
-      // 骑缝章切片
-      var sx = img.naturalWidth * item.r0;
-      var sw = Math.max(1, img.naturalWidth * (item.r1 - item.r0));
-      ctx.drawImage(img, sx, 0, sw, img.naturalHeight, 0, 0, bw, bh);
-    } else {
-      ctx.drawImage(img, 0, 0, bw, bh);
-    }
-
-    applyMottledGrain(ctx, bw, bh, Number(item.mottled) || 0, Math.round((item.xMm + item.yMm) * 100));
-
-    if (Math.abs(item.rotation || 0) > 0.1) {
-      return rotateCanvasExpand(c, item.rotation, item.wMm, item.hMm);
-    }
-    return { canvas: c, boxXMm: item.xMm, boxYMm: item.yMm, boxWMm: item.wMm, boxHMm: item.hMm };
-  }
-
-  function rotateCanvasExpand(srcCanvas, deg, wMm, hMm) {
-    var rad = deg * Math.PI / 180;
-    var cos = Math.abs(Math.cos(rad)), sin = Math.abs(Math.sin(rad));
-    var rw = Math.ceil(srcCanvas.width * cos + srcCanvas.height * sin);
-    var rh = Math.ceil(srcCanvas.width * sin + srcCanvas.height * cos);
-    var rc = document.createElement('canvas');
-    rc.width = rw; rc.height = rh;
-    var rctx = rc.getContext('2d');
-    rctx.imageSmoothingEnabled = true;
-    rctx.imageSmoothingQuality = 'high';
-    rctx.translate(rw / 2, rh / 2);
-    rctx.rotate(rad);
-    rctx.drawImage(srcCanvas, -srcCanvas.width / 2, -srcCanvas.height / 2);
-
-    var newWMm = wMm * cos + hMm * sin;
-    var newHMm = wMm * sin + hMm * cos;
-    return {
-      canvas: rc,
-      newWMm: newWMm,
-      newHMm: newHMm
-    };
-  }
-
-  async function resolvePageDrawItems(pageIndex, stamps, seamSlices, pxPerMm) {
-    var pageItems = (stamps || []).filter(function (s) { return s.pageIndex === pageIndex; });
-    var pageSeams = (seamSlices || []).filter(function (sl) { return sl.pageIndex === pageIndex; });
-    var all = pageItems.concat(pageSeams);
-    var resolved = [];
-
-    for (var i = 0; i < all.length; i++) {
-      var it = all[i];
-      var r = await renderStampBoxToCanvas(it, pxPerMm);
-      var cxMm = it.xMm + it.wMm / 2;
-      var cyMm = it.yMm + it.hMm / 2;
-      var finalW = r.newWMm || it.wMm;
-      var finalH = r.newHMm || it.hMm;
-      resolved.push({
-        canvas: r.canvas,
-        xMm: cxMm - finalW / 2,
-        yMm: cyMm - finalH / 2,
-        wMm: finalW,
-        hMm: finalH,
-        multiply: it.multiply !== false && it.kind !== 'text'
-      });
-    }
-    return resolved;
-  }
-
-  /* ── 6. 导出引擎 A：原画矢量 PDF 导出（pdf-lib + /BM /Multiply 正片叠底透字） ── */
-  async function exportVectorPdf(docModel, stamps, seamCfg) {
-    if (docModel.kind !== 'pdf' || !docModel.rawBytes) {
-      return await exportFlattenedPdf(docModel, stamps, seamCfg, false);
-    }
-    var PDFLib = global.PDFLib;
-    var pdfDoc = await PDFLib.PDFDocument.load(docModel.rawBytes, { ignoreEncryption: true });
-    var pages = pdfDoc.getPages();
-    var seamSlices = computeSeamSlices(seamCfg, docModel.pages);
-
-    // 注册 PDF ExtGState 正片叠底字典 (/BM /Multiply)
-    var mulState = pdfDoc.context.obj({ Type: 'ExtGState', BM: 'Multiply' });
-    var mulRef = pdfDoc.context.register(mulState);
-    var normState = pdfDoc.context.obj({ Type: 'ExtGState', BM: 'Normal' });
-    var normRef = pdfDoc.context.register(normState);
-
-    for (var pIdx = 0; pIdx < pages.length; pIdx++) {
-      var items = await resolvePageDrawItems(pIdx, stamps, seamSlices, 12.5);
-      if (!items.length) continue;
-
-      var page = pages[pIdx];
-      var sz = page.getSize();
-      var res = page.node.Resources();
-      var gsDict = res.lookup(PDFLib.PDFName.of('ExtGState'));
-      if (!gsDict) {
-        gsDict = pdfDoc.context.obj({});
-        res.set(PDFLib.PDFName.of('ExtGState'), gsDict);
-      }
-      gsDict.set(PDFLib.PDFName.of('GSSealMul'), mulRef);
-      gsDict.set(PDFLib.PDFName.of('GSSealNorm'), normRef);
-
-      for (var k = 0; k < items.length; k++) {
-        var it = items[k];
-        var pngBytes = dataUrlToUint8(it.canvas.toDataURL('image/png'));
-        var emb = await pdfDoc.embedPng(pngBytes);
-
-        var xPt = it.xMm * PT_PER_MM;
-        var wPt = it.wMm * PT_PER_MM;
-        var hPt = it.hMm * PT_PER_MM;
-        var yPt = sz.height - (it.yMm * PT_PER_MM) - hPt;
-
-        var gsName = it.multiply ? 'GSSealMul' : 'GSSealNorm';
-        page.pushOperators(
-          PDFLib.pushGraphicsState(),
-          PDFLib.PDFOperator.of(PDFLib.PDFOperatorNames.SetGraphicsStateParams, [PDFLib.PDFName.of(gsName)])
-        );
-        page.drawImage(emb, { x: xPt, y: yPt, width: wPt, height: hPt });
-        page.pushOperators(PDFLib.popGraphicsState());
-      }
-    }
-
-    var saved = await pdfDoc.save();
-    return new Blob([saved], { type: 'application/pdf' });
-  }
-
-  /* ── 7. 整页合成画布（供防抠章扫描版 PDF 与高清图片导出共用） ── */
-  async function renderCompositePageCanvas(docModel, pageIdx, stamps, seamSlices, scanLook) {
-    var pm = docModel.pages[pageIdx];
-    var baseCanvas;
-
-    if (docModel.kind === 'docx' && pm.domSection) {
-      // 截取前暂时隐藏交互盖章浮层，保证捕获纯净的 Word 原稿底图
-      var overlays = pm.domSection.querySelectorAll('.stamp-overlay');
-      overlays.forEach(function (el) { el.style.display = 'none'; });
-      try {
-        baseCanvas = await global.html2canvas(pm.domSection, {
-          scale: 2.2,
-          backgroundColor: '#ffffff',
-          useCORS: true,
-          logging: false
-        });
-      } finally {
-        overlays.forEach(function (el) { el.style.display = ''; });
-      }
-    } else {
-      var srcC = pm.canvas;
-      baseCanvas = document.createElement('canvas');
-      baseCanvas.width = srcC.width;
-      baseCanvas.height = srcC.height;
-      var bctx = baseCanvas.getContext('2d');
-      bctx.fillStyle = '#ffffff';
-      bctx.fillRect(0, 0, baseCanvas.width, baseCanvas.height);
-      bctx.drawImage(srcC, 0, 0);
-    }
-
-    var cw = baseCanvas.width, ch = baseCanvas.height;
-    var pxPerMm = cw / Math.max(1, pm.widthMm);
-    var items = await resolvePageDrawItems(pageIdx, stamps, seamSlices, Math.max(pxPerMm, 11.8));
-
-    var ctx = baseCanvas.getContext('2d');
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-
-    for (var i = 0; i < items.length; i++) {
-      var it = items[i];
-      ctx.save();
-      ctx.globalCompositeOperation = it.multiply ? 'multiply' : 'source-over';
-      ctx.drawImage(
-        it.canvas,
-        it.xMm * pxPerMm,
-        it.yMm * pxPerMm,
-        it.wMm * pxPerMm,
-        it.hMm * pxPerMm
-      );
-      ctx.restore();
-    }
-
-    // 仿真扫描件质感（微暖纸底 + 轻微扫描对比度融合，彻底杜绝分层抠章）
-    if (scanLook) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'multiply';
-      ctx.fillStyle = '#fcfbf7';
-      ctx.fillRect(0, 0, cw, ch);
-      ctx.restore();
-    }
-
-    return baseCanvas;
-  }
-
-  /* ── 8. 导出引擎 B：防抠章扁平化 / 仿真扫描版 PDF（通吃 PDF / Word / 图片） ── */
-  async function exportFlattenedPdf(docModel, stamps, seamCfg, scanLook) {
-    var PDFLib = global.PDFLib;
-    var pdfDoc = await PDFLib.PDFDocument.create();
-    var seamSlices = computeSeamSlices(seamCfg, docModel.pages);
-
-    for (var i = 0; i < docModel.pages.length; i++) {
-      var pm = docModel.pages[i];
-      var compCanvas = await renderCompositePageCanvas(docModel, i, stamps, seamSlices, !!scanLook);
-      var jpgUrl = compCanvas.toDataURL('image/jpeg', scanLook ? 0.88 : 0.94);
-      var emb = await pdfDoc.embedJpg(dataUrlToUint8(jpgUrl));
-
-      var wPt = pm.widthMm * PT_PER_MM;
-      var hPt = pm.heightMm * PT_PER_MM;
-      var page = pdfDoc.addPage([wPt, hPt]);
-      page.drawImage(emb, { x: 0, y: 0, width: wPt, height: hPt });
-    }
-
-    var saved = await pdfDoc.save();
-    return new Blob([saved], { type: 'application/pdf' });
-  }
-
-  /* ── 9. 导出引擎 C：原格式可编辑 Word (.docx) 导出（OpenXML 原生浮动印章，零文本位移） ── */
-  async function exportNativeDocx(docModel, stamps, seamCfg) {
-    if (docModel.kind !== 'docx' || !docModel.rawBytes) {
-      throw new Error('仅导入的 .docx 文档支持原格式 Word 导出');
-    }
-    var zip = await global.JSZip.loadAsync(docModel.rawBytes);
-    var seamSlices = computeSeamSlices(seamCfg, docModel.pages);
-
-    var parser = new DOMParser();
-    var serializer = new XMLSerializer();
-
-    // 1. 确保 [Content_Types].xml 支持 png
-    var ctStr = await zip.file('[Content_Types].xml').async('string');
-    var ctDoc = parser.parseFromString(ctStr, 'application/xml');
-    var defaults = ctDoc.getElementsByTagName('Default');
-    var hasPng = false;
-    for (var d = 0; d < defaults.length; d++) {
-      if ((defaults[d].getAttribute('Extension') || '').toLowerCase() === 'png') {
-        hasPng = true; break;
-      }
-    }
-    if (!hasPng) {
-      var defEl = ctDoc.createElementNS('http://schemas.openxmlformats.org/package/2006/content-types', 'Default');
-      defEl.setAttribute('Extension', 'png');
-      defEl.setAttribute('ContentType', 'image/png');
-      ctDoc.documentElement.appendChild(defEl);
-      zip.file('[Content_Types].xml', serializer.serializeToString(ctDoc));
-    }
-
-    // 2. 读取 document.xml 与 document.xml.rels
-    var relsPath = 'word/_rels/document.xml.rels';
-    var relsFile = zip.file(relsPath);
-    var relsStr = relsFile
-      ? await relsFile.async('string')
-      : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
-    var relsDoc = parser.parseFromString(relsStr, 'application/xml');
-    var relNodes = relsDoc.getElementsByTagName('Relationship');
-    var maxRid = 50;
-    for (var ri = 0; ri < relNodes.length; ri++) {
-      var idVal = relNodes[ri].getAttribute('Id') || '';
-      var m = /^rId(\d+)$/i.exec(idVal);
-      if (m) maxRid = Math.max(maxRid, parseInt(m[1], 10));
-    }
-
-    var docXmlStr = await zip.file('word/document.xml').async('string');
-    var xmlDoc = parser.parseFromString(docXmlStr, 'application/xml');
-    var W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-    var body = xmlDoc.getElementsByTagNameNS(W_NS, 'body')[0] || xmlDoc.getElementsByTagName('w:body')[0];
-    var allParas = Array.prototype.slice.call(body.getElementsByTagNameNS(W_NS, 'p'));
-    if (!allParas.length) {
-      var fallbackP = xmlDoc.createElementNS(W_NS, 'w:p');
-      body.insertBefore(fallbackP, body.firstChild);
-      allParas = [fallbackP];
-    }
-
-    var docPrCounter = 9000;
-    var totalPages = Math.max(1, docModel.pages.length);
-
-    for (var pIdx = 0; pIdx < totalPages; pIdx++) {
-      var items = await resolvePageDrawItems(pIdx, stamps, seamSlices, 12.5);
-      if (!items.length) continue;
-
-      // 定位承载当前页浮动锚点的段落：单页锚首段，末页锚尾段前段，中间页按比例映射段落
-      var targetPara;
-      if (pIdx === 0) {
-        targetPara = allParas[0];
-      } else if (pIdx === totalPages - 1 && allParas.length > 1) {
-        targetPara = allParas[Math.max(0, allParas.length - 2)];
-      } else {
-        var mappedIdx = clamp(Math.floor((pIdx / totalPages) * allParas.length), 0, allParas.length - 1);
-        targetPara = allParas[mappedIdx];
-      }
-
-      for (var k = 0; k < items.length; k++) {
-        var it = items[k];
-        maxRid++;
-        docPrCounter++;
-        var rId = 'rId' + maxRid;
-        var mediaName = 'seal_stamp_' + maxRid + '.png';
-        var pngBytes = dataUrlToUint8(it.canvas.toDataURL('image/png'));
-        zip.file('word/media/' + mediaName, pngBytes);
-
-        var relEl = relsDoc.createElementNS('http://schemas.openxmlformats.org/package/2006/relationships', 'Relationship');
-        relEl.setAttribute('Id', rId);
-        relEl.setAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image');
-        relEl.setAttribute('Target', 'media/' + mediaName);
-        relsDoc.documentElement.appendChild(relEl);
-
-        var xEmu = Math.round(it.xMm * EMU_PER_MM);
-        var yEmu = Math.round(it.yMm * EMU_PER_MM);
-        var wEmu = Math.max(36000, Math.round(it.wMm * EMU_PER_MM));
-        var hEmu = Math.max(36000, Math.round(it.hMm * EMU_PER_MM));
-
-        var drawingXml =
-          '<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ' +
-          'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" ' +
-          'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
-          'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" ' +
-          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
-            '<w:rPr><w:noProof/></w:rPr>' +
-            '<w:drawing>' +
-              '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="' + (251659264 + k) + '" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">' +
-                '<wp:simplePos x="0" y="0"/>' +
-                '<wp:positionH relativeFrom="page"><wp:posOffset>' + xEmu + '</wp:posOffset></wp:positionH>' +
-                '<wp:positionV relativeFrom="page"><wp:posOffset>' + yEmu + '</wp:posOffset></wp:positionV>' +
-                '<wp:extent cx="' + wEmu + '" cy="' + hEmu + '"/>' +
-                '<wp:effectExtent l="0" t="0" r="0" b="0"/>' +
-                '<wp:wrapNone/>' +
-                '<wp:docPr id="' + docPrCounter + '" name="SealStamp' + docPrCounter + '"/>' +
-                '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
-                '<a:graphic>' +
-                  '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
-                    '<pic:pic>' +
-                      '<pic:nvPicPr>' +
-                        '<pic:cNvPr id="' + docPrCounter + '" name="' + mediaName + '"/>' +
-                        '<pic:cNvPicPr/>' +
-                      '</pic:nvPicPr>' +
-                      '<pic:blipFill>' +
-                        '<a:blip r:embed="' + rId + '"/>' +
-                        '<a:stretch><a:fillRect/></a:stretch>' +
-                      '</pic:blipFill>' +
-                      '<pic:spPr>' +
-                        '<a:xfrm><a:off x="0" y="0"/><a:ext cx="' + wEmu + '" cy="' + hEmu + '"/></a:xfrm>' +
-                        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>' +
-                      '</pic:spPr>' +
-                    '</pic:pic>' +
-                  '</a:graphicData>' +
-                '</a:graphic>' +
-              '</wp:anchor>' +
-            '</w:drawing>' +
-          '</w:r>';
-
-        var fragDoc = parser.parseFromString(drawingXml, 'application/xml');
-        var importedRun = xmlDoc.importNode(fragDoc.documentElement, true);
-        targetPara.appendChild(importedRun);
-      }
-    }
-
-    zip.file(relsPath, serializer.serializeToString(relsDoc));
-    zip.file('word/document.xml', serializer.serializeToString(xmlDoc));
-
-    return await zip.generateAsync({
-      type: 'blob',
-      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      compression: 'DEFLATE'
-    });
-  }
-
-  /* ── 10. 导出引擎 D：高清图片导出（单页直出 PNG，多页自动打包 ZIP 并返回当前页预览供手机长按） ── */
-  async function exportImages(docModel, stamps, seamCfg, activePageIndex) {
-    var seamSlices = computeSeamSlices(seamCfg, docModel.pages);
-    var curIdx = clamp(activePageIndex || 0, 0, docModel.pages.length - 1);
-
-    if (docModel.pages.length === 1) {
-      var singleCanvas = await renderCompositePageCanvas(docModel, 0, stamps, seamSlices, false);
-      var dataUrl = singleCanvas.toDataURL('image/png');
-      var blob = new Blob([dataUrlToUint8(dataUrl)], { type: 'image/png' });
-      return {
-        isZip: false,
-        blob: blob,
-        ext: 'png',
-        previewDataUrl: dataUrl
-      };
-    }
-
-    var zip = new global.JSZip();
-    var previewUrl = '';
-    for (var i = 0; i < docModel.pages.length; i++) {
-      var c = await renderCompositePageCanvas(docModel, i, stamps, seamSlices, false);
-      var url = c.toDataURL('image/png');
-      if (i === curIdx) previewUrl = url;
-      zip.file(docModel.baseName + '_已盖章_第' + (i + 1) + '页.png', dataUrlToUint8(url));
-    }
-    var zBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-    return {
-      isZip: true,
-      blob: zBlob,
-      ext: 'zip',
-      previewDataUrl: previewUrl
-    };
-  }
-
-  global.SealDocEngine = {
-    SIZE_PRESETS: SIZE_PRESETS,
-    SealVault: SealVault,
-    loadPdfDocument: loadPdfDocument,
-    renderSinglePdfPageToCanvas: renderSinglePdfPageToCanvas,
-    loadDocxDocument: loadDocxDocument,
-    loadImageDocuments: loadImageDocuments,
-    buildDemoContractPdfBytes: buildDemoContractPdfBytes,
-    computeSeamSlices: computeSeamSlices,
-    renderStampBoxToCanvas: renderStampBoxToCanvas,
-    exportVectorPdf: exportVectorPdf,
-    exportFlattenedPdf: exportFlattenedPdf,
-    exportNativeDocx: exportNativeDocx,
-    exportImages: exportImages
-  };
+  global.SealDoc = { need: need, vault: vault, open: open, signs: signs, spot: spot, seamParts: seamParts, itemsOn: itemsOn, ink: ink, textArt: textArt, loadImg: loadImg, heic: heic, toBlob: toBlob, shot: merged, range: range, toPdf: toPdf, toScan: toScan, toImages: toImages, toDocx: toDocx, openPdf: openPdf };
 })(window);

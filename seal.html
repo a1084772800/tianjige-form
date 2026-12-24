@@ -2,484 +2,184 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta http-equiv="Content-Language" content="zh-CN">
-  <title>印务工坊 · 纯本地印章提取与多格式盖章导出工具</title>
-  <meta name="description" content="纯浏览器本地运行的印章与签名智能提取、PDF/Word/图片可视化盖章、跨页骑缝章与多格式导出工作台，文件零上传。">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>印务工坊 · 照片提取印章，盖到合同上导出</title>
+  <meta name="description" content="从照片里提取清晰的印章或签名，盖到 PDF、Word、图片上，导出 PDF、Word、图片。全部在你自己的手机或电脑里完成，文件不上传。">
   <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#121316" media="(prefers-color-scheme: dark)">
-  <link rel="stylesheet" href="assets/seal/seal.css">
+  <link rel="stylesheet" href="assets/seal/seal.css?v=1225a">
+  <script>try { var t = localStorage.getItem('seal_studio_theme'); if (!t && matchMedia('(prefers-color-scheme: dark)').matches) t = 'dark'; if (t) document.documentElement.setAttribute('data-theme', t); } catch (e) {}</script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand">
-        <span class="brand-seal" aria-hidden="true">印</span>
-        <h1 class="brand-title">印务工坊</h1>
-        <span class="brand-badge">本地零上传</span>
-      </div>
-
-      <nav class="step-tabs" role="tablist" aria-label="工作流程">
-        <button type="button" class="step-tab" role="tab" id="tabBtnExtract" aria-selected="true" data-step="extract">
-          <span class="step-num">1</span>提取印章与签名
-        </button>
-        <button type="button" class="step-tab" role="tab" id="tabBtnStamp" aria-selected="false" data-step="stamp">
-          <span class="step-num">2</span>选择文档盖章导出
-        </button>
-      </nav>
-
-      <div class="top-actions">
-        <button type="button" class="vault-pill" id="topVaultBtn" title="查看本机印章夹">
-          印章夹 <span class="count-chip" id="topVaultCount">0</span>
-        </button>
-        <button type="button" class="icon-btn" id="themeToggleBtn" aria-label="切换明暗主题" title="切换明暗主题">
-          主题
-        </button>
-      </div>
+  <header class="top">
+    <div class="brand"><span class="logo" aria-hidden="true">印</span><h1>印务工坊</h1><span class="local">本机处理，不上传</span></div>
+    <nav class="steps" aria-label="三步">
+      <button type="button" data-step="1"><i>1</i>印章</button>
+      <button type="button" data-step="2"><i>2</i>文件</button>
+      <button type="button" data-step="3"><i>3</i>下载</button>
+    </nav>
+    <button type="button" class="ghost" id="themeBtn" aria-label="切换明暗">明暗</button>
+    <div class="bar">
+      <button type="button" class="go" id="goBtn"><span id="goText">选印章照片</span></button>
+      <button type="button" class="more" id="moreBtn" hidden>其他格式</button>
     </div>
   </header>
+  <p class="wx" id="wxTip" hidden>微信里只能存成图片。要 PDF 或 Word，点右上角 ⋯，选「在浏览器打开」。</p>
 
-  <main class="workspace">
-    <!-- ==================== 步骤一：智能印章 / 签名提取工作台 ==================== -->
-    <section id="panelExtract" class="step-panel active" role="tabpanel" aria-labelledby="tabBtnExtract">
-      <div class="extract-grid">
-        <!-- 左栏：原图上传、PDF选页抠章与框选 -->
-        <div class="panel-card">
-          <div class="card-head">
-            <h2 class="card-title">原图载入与区域框选</h2>
-            <span class="card-sub" id="srcMetaText">支持图片 / 已盖章 PDF / Ctrl+V 粘贴</span>
-          </div>
-          <div class="card-body">
-            <div class="dropzone" id="srcDropzone">
-              <p class="dropzone-title">拖入盖章照片或扫描件，也可以直接粘贴截图</p>
-              <p class="dropzone-desc">自动消除斜拍阴影、剥离黑字压印背景；支持从旧合同 PDF 某页直接抠章</p>
-              <div class="btn-row">
-                <button type="button" class="btn btn-primary" id="btnPickSrc">选择图片或 PDF</button>
-                <button type="button" class="btn btn-soft" id="btnLoadDemoImg">载入示例图体验</button>
-              </div>
-              <input type="file" id="srcFileInput" accept="image/*,.pdf,application/pdf" hidden>
-            </div>
-
-            <!-- 当上传的是多页 PDF 时显示翻页器 -->
-            <div id="srcPdfPager" style="display:none; margin-top:10px; align-items:center; justify-content:space-between; gap:8px;">
-              <span class="card-sub" id="srcPdfPageLabel">PDF 第 1 / 1 页</span>
-              <div style="display:flex; gap:6px;">
-                <button type="button" class="btn btn-sm" id="srcPdfPrev">上一页</button>
-                <button type="button" class="btn btn-sm" id="srcPdfNext">下一页</button>
-              </div>
-            </div>
-
-            <div class="source-stage-wrap" id="srcStageWrap">
-              <div class="source-canvas-box" id="srcCanvasBox">
-                <canvas id="srcCanvas"></canvas>
-                <div class="roi-rect" id="roiRect"></div>
-              </div>
-            </div>
-
-            <div id="srcActionRow" style="display:none; margin-top:10px; flex-wrap:wrap; gap:8px; justify-content:space-between; align-items:center;">
-              <span class="card-sub" id="roiHintText">提示：在原图上拖动可框选指定印章；开启吸管可点选任意墨色</span>
-              <div style="display:flex; gap:6px;">
-                <button type="button" class="btn btn-sm" id="btnEyedropper">吸管取色</button>
-                <button type="button" class="btn btn-sm" id="btnClearRoi" style="display:none;">清除框选</button>
-              </div>
-            </div>
-          </div>
+  <main class="app" id="app" data-step="1">
+    <!-- 第 1 步：印章 -->
+    <section class="pane side" id="paneSeal" aria-label="印章">
+      <div class="card drop" id="sealDrop">
+        <b>选印章照片</b>
+        <p>手机拍的、扫描的、盖过章的 PDF 都行。<br>歪了、有阴影、压着黑字，自动处理。</p>
+        <div class="row">
+          <button type="button" class="btn pri" id="pickSealBtn">选照片</button>
+          <button type="button" class="btn" id="shootBtn" hidden>拍一张</button>
         </div>
+        <button type="button" class="link" id="demoSealBtn">手边没有？用示例试一下</button>
+      </div>
 
-        <!-- 中栏：透明高清抠图结果预览与修补画笔 -->
-        <div class="panel-card">
-          <div class="card-head">
-            <h2 class="card-title">提取结果实时预览</h2>
-            <div style="display:flex; gap:4px;" id="previewBgGroup">
-              <button type="button" class="pill-btn active" data-bg="checker">透明格</button>
-              <button type="button" class="pill-btn" data-bg="white">纯白底</button>
-              <button type="button" class="pill-btn" data-bg="text">压黑字测试</button>
-            </div>
-          </div>
-          <div class="card-body">
-            <div class="checker-stage" id="outCheckerStage">
-              <div id="outEmptyHint" class="card-sub" style="text-align:center; padding:32px 12px;">
-                载入左侧图片后，此处自动呈现亚像素透明底印章预览
-              </div>
-              <canvas id="outCanvas" style="display:none;"></canvas>
-            </div>
+      <div class="card work" id="sealWork" hidden>
+        <div class="shot"><canvas id="workCv"></canvas><span class="scan" aria-hidden="true"></span></div>
+        <p class="prog"><span id="workText">找印章</span><i><em id="workBar"></em></i></p>
+      </div>
 
-            <!-- 同页检测到多枚印章时自动出现候选切换条 -->
-            <div class="candidate-bar" id="candidateBar" style="display:none;"></div>
-
-            <!-- 局部橡皮擦与恢复笔 -->
-            <div style="margin-top:12px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:space-between;">
-              <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                <button type="button" class="btn btn-sm" id="btnBrushOff" aria-pressed="true">预览模式</button>
-                <button type="button" class="btn btn-sm" id="btnBrushErase">橡皮擦除杂点</button>
-                <button type="button" class="btn btn-sm" id="btnBrushRestore">画笔补回笔画</button>
-                <button type="button" class="btn btn-sm" id="btnBrushReset" style="display:none;">重置涂抹</button>
-              </div>
-              <label class="card-sub" id="brushSizeWrap" style="display:none; align-items:center; gap:6px;">
-                笔刷 <input type="range" id="brushRadiusRange" min="4" max="40" value="14" style="width:76px;">
-              </label>
-            </div>
-
-            <div class="stat-strip" id="extractStatStrip">
-              <span>状态：等待载入原图</span>
-              <span id="extractPerfText">本地毫秒级解混</span>
-            </div>
-
-            <!-- 核心流转出口 -->
-            <div style="margin-top:14px; display:grid; gap:8px;">
-              <button type="button" class="btn btn-primary btn-block" id="btnUseForStamp" disabled>
-                存入印章夹并去选文档盖章 →
-              </button>
-              <div class="grid-2">
-                <button type="button" class="btn" id="btnSaveVaultOnly" disabled>仅存入本机印章夹</button>
-                <button type="button" class="btn" id="btnDownloadTransPng" disabled>导出透明底 PNG</button>
-              </div>
-              <button type="button" class="btn btn-sm" id="btnDownloadWhitePng" disabled>导出白底 PNG（兼容旧版表格粘贴）</button>
-            </div>
-          </div>
+      <div class="card ready" id="sealReady" hidden>
+        <div class="view" id="view" data-bg="check">
+          <canvas id="outCv"></canvas><canvas id="orgCv"></canvas><span class="cut" id="cutLine" aria-hidden="true"></span>
         </div>
+        <label class="cmp" id="cmpRow"><span>原照</span><input type="range" id="cmpR" min="0" max="100" value="100" aria-label="拖动对比原照和成品"><span>成品</span></label>
+        <div class="alts" id="alts" hidden></div>
+        <p class="hint" id="sealHint" hidden></p>
+        <div class="meta">
+          <input type="text" id="sealName" maxlength="24" aria-label="印章名称" value="印章 1">
+          <select id="sizeSel" aria-label="实际大小"></select>
+          <span class="mm" id="sizeOwn" hidden><input type="number" id="sizeNum" min="8" max="120" step="0.5" inputmode="decimal" aria-label="宽度毫米">毫米</span>
+        </div>
+        <p class="saved" id="savedRow"><span id="savedText">已存进本机印章夹，下次直接用</span><button type="button" class="link" id="unsaveBtn">删掉</button></p>
+        <div class="row">
+          <button type="button" class="btn" id="changeSealBtn">换一枚</button>
+          <button type="button" class="btn" id="tuneBtn" aria-expanded="false">不满意？精修</button>
+          <button type="button" class="btn" id="pngBtn">存透明图</button>
+        </div>
+        <div class="tune" id="tune" hidden>
+          <label class="sl"><span>浓淡</span><input type="range" id="levelR" min="-100" max="100" value="0"><output id="levelO">0</output></label>
+          <label class="sl"><span>粗细</span><input type="range" id="weightR" min="-100" max="100" value="0"><output id="weightO">0</output></label>
+          <label class="sl"><span>角度</span><input type="range" id="rotR" min="-180" max="180" value="0"><output id="rotO">0°</output></label>
+          <div class="row tight"><button type="button" class="btn sm" data-rot="-90">左转 90°</button><button type="button" class="btn sm" data-rot="90">右转 90°</button><button type="button" class="btn sm" data-rot="0">归零</button></div>
+          <div class="line"><span>颜色</span><div class="sw" id="swatches"></div></div>
+          <div class="line"><span>自动修</span><div class="chks">
+            <label><input type="checkbox" id="fixC" checked>重描圈和星</label><label><input type="checkbox" id="bridgeC" checked>接断笔</label><label><input type="checkbox" id="straightC" checked>扶正</label></div></div>
+          <div class="line"><span>手动修</span><div class="chks" id="brushes">
+            <button type="button" class="btn sm" data-brush="erase">擦掉</button><button type="button" class="btn sm" data-brush="keep">补回</button><button type="button" class="btn sm" data-brush="ink">画上</button><button type="button" class="btn sm" id="brushClear">还原</button></div></div>
+          <label class="sl" id="brushRow" hidden><span>笔粗</span><input type="range" id="brushR" min="4" max="60" value="16"><output id="brushO">16</output></label>
+          <div class="line"><span>底色</span><div class="chks" id="bgs"><button type="button" class="btn sm on" data-bg="check">透明格</button><button type="button" class="btn sm" data-bg="white">白底</button><button type="button" class="btn sm" data-bg="text">压黑字</button></div></div>
+          <div class="row tight"><button type="button" class="btn sm" id="reboxBtn">认错了？在照片上框</button><button type="button" class="btn sm" id="dropBtn">点一下印泥颜色</button><button type="button" class="btn sm" id="whiteBtn">存白底图</button><button type="button" class="btn sm" id="resetBtn">全部还原</button><button type="button" class="btn sm" id="tuneDone">调好了，收起</button></div>
+        </div>
+      </div>
 
-        <!-- 右栏：精细调参面板 -->
-        <aside class="panel-card" aria-label="提取参数调节">
-          <div class="card-head">
-            <h2 class="card-title">精修与物理规格</h2>
-            <button type="button" class="btn btn-sm" id="btnResetExtractParams">恢复默认</button>
-          </div>
-          <div class="card-body">
-            <div class="ctrl-group">
-              <div class="ctrl-label"><span>提取目标色系</span></div>
-              <div class="seg-row" id="srcColorModeGroup">
-                <button type="button" class="seg-btn active" data-cmode="red">红章</button>
-                <button type="button" class="seg-btn" data-cmode="blue">蓝章</button>
-                <button type="button" class="seg-btn" data-cmode="purple">紫章</button>
-                <button type="button" class="seg-btn" data-cmode="dark">黑字签名</button>
-              </div>
-            </div>
-
-            <div class="ctrl-group">
-              <div class="ctrl-label">
-                <label for="sensRange">提取灵敏度（抑噪 ↔ 留淡墨）</label>
-                <span class="ctrl-val" id="sensVal">55</span>
-              </div>
-              <input type="range" id="sensRange" min="0" max="100" value="55">
-            </div>
-
-            <div class="ctrl-group">
-              <div class="ctrl-label">
-                <label for="boostRange">笔画饱满度（飞白增强）</label>
-                <span class="ctrl-val" id="boostVal">68</span>
-              </div>
-              <input type="range" id="boostRange" min="0" max="100" value="68">
-            </div>
-
-            <div class="ctrl-group">
-              <div class="ctrl-label">
-                <label for="rotExtractRange">摆正旋转角度</label>
-                <span class="ctrl-val" id="rotExtractVal">0°</span>
-              </div>
-              <input type="range" id="rotExtractRange" min="-180" max="180" step="0.5" value="0">
-              <div style="display:flex; gap:6px; margin-top:6px;">
-                <button type="button" class="btn btn-sm" id="btnRotLeft90" style="flex:1;">左转 90°</button>
-                <button type="button" class="btn btn-sm" id="btnRotZero" style="flex:1;">归零 0°</button>
-                <button type="button" class="btn btn-sm" id="btnRotRight90" style="flex:1;">右转 90°</button>
-              </div>
-            </div>
-
-            <div class="ctrl-group">
-              <div class="ctrl-label"><span>输出印泥颜色</span><span class="ctrl-val" id="outColorName">标准印模红</span></div>
-              <div class="swatch-row" id="outColorSwatches">
-                <button type="button" class="swatch active" data-ocolor="std_red" data-label="标准印模红 #DA251D" style="background:#DA251D;" title="标准印模红"></button>
-                <button type="button" class="swatch" data-ocolor="gov_red" data-label="政务正红 #E60012" style="background:#E60012;" title="政务正红"></button>
-                <button type="button" class="swatch" data-ocolor="cinnabar" data-label="古法朱砂 #C41A1F" style="background:#C41A1F;" title="古法朱砂"></button>
-                <button type="button" class="swatch" data-ocolor="blue" data-label="财务海蓝 #1D4ED8" style="background:#1D4ED8;" title="财务海蓝"></button>
-                <button type="button" class="swatch" data-ocolor="purple" data-label="专用章紫 #6D28D9" style="background:#6D28D9;" title="专用章紫"></button>
-                <button type="button" class="swatch" data-ocolor="dark" data-label="签字碳黑 #14181F" style="background:#14181F;" title="签字碳黑"></button>
-                <button type="button" class="pill-btn" data-ocolor="original" data-label="保留原图真色">原图色</button>
-                <input type="color" id="customOutColorPicker" value="#DA251D" title="自定义任意颜色" style="width:28px; height:28px; border:0; padding:0; background:none; cursor:pointer;">
-              </div>
-            </div>
-
-            <div class="ctrl-group">
-              <label class="switch-row">
-                <span>自动消除斜拍阴影与纸面校白</span>
-                <input type="checkbox" id="chkShadowNorm" checked>
-              </label>
-              <label class="switch-row">
-                <span>压黑字断笔与微缝智能修复</span>
-                <input type="checkbox" id="chkRepairText" checked>
-              </label>
-            </div>
-
-            <div class="ctrl-group" style="border-top:1px solid var(--line); padding-top:12px;">
-              <div class="ctrl-label"><span>入库名称与真实物理尺寸</span></div>
-              <input type="text" class="input-field" id="vaultSealNameInput" placeholder="例如：公司公章 / 合同章 / 法人签名" value="提取公章" style="margin-bottom:8px;">
-              <select class="select-field" id="vaultSizePresetSelect" style="margin-bottom:8px;">
-                <option value="official_42">企业公章 (42 × 42 毫米)</option>
-                <option value="contract_40">合同专用章 (40 × 40 毫米)</option>
-                <option value="finance_38">财务专用章 (38 × 38 毫米)</option>
-                <option value="invoice_4030">发票椭圆章 (40 × 30 毫米)</option>
-                <option value="legal_20">法人私章 (20 × 20 毫米)</option>
-                <option value="sign_3616">手写签名 (36 × 16 毫米)</option>
-                <option value="custom">自定义毫米宽高</option>
-              </select>
-              <div class="grid-2">
-                <label class="card-sub">宽 (毫米)<input type="number" class="input-field" id="vaultWidthMm" value="42" min="5" max="160" step="0.5"></label>
-                <label class="card-sub">高 (毫米)<input type="number" class="input-field" id="vaultHeightMm" value="42" min="5" max="160" step="0.5"></label>
-              </div>
-            </div>
-          </div>
-        </aside>
+      <div class="card vault" id="vaultCard" hidden>
+        <h2><span>存过的印章 <em id="vaultN"></em></span><button type="button" class="link" id="vaultClear">清空</button></h2>
+        <ul id="vaultList"></ul>
       </div>
     </section>
 
-    <!-- ==================== 步骤二：多格式文档可视化盖章与导出工作台 ==================== -->
-    <section id="panelStamp" class="step-panel" role="tabpanel" aria-labelledby="tabBtnStamp">
-      <div class="stamp-studio">
-        <!-- 左栏：本机印章夹 + 页面导航缩略图 -->
-        <aside style="display:grid; gap:14px;">
-          <div class="panel-card">
-            <div class="card-head">
-              <h2 class="card-title">本机印章夹</h2>
-              <div style="display:flex; gap:6px;">
-                <button type="button" class="btn btn-sm" id="btnImportSealPng">导入章图</button>
-                <button type="button" class="btn btn-sm btn-soft" id="btnGoExtractStep">+ 去抠新章</button>
-              </div>
-              <input type="file" id="directSealFileInput" accept="image/*" hidden>
-            </div>
-            <div class="card-body">
-              <div id="vaultEmptyTip" class="card-sub" style="text-align:center; padding:14px 6px;">
-                印章夹为空。请先在步骤一提取印章，或点上方「导入章图」载入已有透明印章。
-              </div>
-              <div class="vault-grid" id="vaultListGrid"></div>
-              <div style="margin-top:10px; display:grid; gap:6px;">
-                <button type="button" class="btn btn-primary btn-block" id="btnAddSelectedSealToPage" disabled>
-                  在当前页加盖选中印章
-                </button>
-                <div class="grid-2">
-                  <button type="button" class="btn btn-sm" id="btnAddDateStamp">加签署日期</button>
-                  <button type="button" class="btn btn-sm" id="btnAddCustomText">填合同文字</button>
-                </div>
-              </div>
-            </div>
+    <!-- 第 2 步：文件 -->
+    <section class="pane stage" id="paneDoc" aria-label="文件">
+      <div class="drop big" id="docDrop">
+        <b>选要盖章的文件</b>
+        <p>PDF、Word（.docx）、图片都行。选好自动盖到落款处，拖动可以挪。</p>
+        <div class="row"><button type="button" class="btn pri" id="pickDocBtn">选文件</button><button type="button" class="btn" id="demoDocBtn">用示例合同</button></div>
+      </div>
+      <div id="docBox" hidden>
+        <div class="tools">
+          <p class="fname"><b id="docName"></b><span id="docInfo"></span><button type="button" class="link" id="changeDocBtn">换文件</button></p>
+          <div class="whos" id="whos" hidden></div>
+          <div class="row tight tb">
+            <button type="button" class="btn sm" id="addSealBtn">再盖一个</button>
+            <button type="button" class="btn sm" id="seamBtn" aria-expanded="false">骑缝章</button>
+            <button type="button" class="btn sm" id="dateBtn">日期</button>
+            <button type="button" class="btn sm" id="textBtn">文字</button>
+            <span class="sp"></span>
+            <button type="button" class="btn sm" id="undoBtn" disabled>撤销</button>
+            <button type="button" class="btn sm" id="redoBtn" disabled>重做</button>
+            <button type="button" class="btn sm" id="clearBtn">清空</button>
+            <button type="button" class="btn sm" id="zoomOut" aria-label="缩小">－</button>
+            <button type="button" class="btn sm" id="zoomIn" aria-label="放大">＋</button>
+            <select id="jumpSel" class="sm" aria-label="跳到第几页" hidden></select>
           </div>
-
-          <div class="panel-card">
-            <div class="card-head">
-              <h2 class="card-title">页面导航</h2>
-              <span class="card-sub" id="docPageCountLabel">共 0 页</span>
-            </div>
-            <div class="card-body">
-              <div class="thumb-list" id="docThumbList">
-                <span class="card-sub">载入文档后显示缩略图</span>
-              </div>
-            </div>
-          </div>
-        </aside>
-
-        <!-- 中栏：多格式文档交互画布 -->
-        <div class="panel-card">
-          <div class="doc-toolbar">
-            <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
-              <button type="button" class="btn btn-sm btn-primary" id="btnPickDocFile">选择文档 (PDF / Word / 图片)</button>
-              <button type="button" class="btn btn-sm btn-soft" id="btnLoadDemoContract">载入双页示例合同</button>
-              <input type="file" id="docFileInput" accept=".pdf,.docx,image/*,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
-            </div>
-            <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
-              <button type="button" class="btn btn-sm" id="btnUndo" disabled title="撤销 Ctrl+Z">撤销</button>
-              <button type="button" class="btn btn-sm" id="btnRedo" disabled title="重做 Ctrl+Y">重做</button>
-              <button type="button" class="btn btn-sm" id="btnZoomOut" title="缩小">−</button>
-              <span class="ctrl-val" id="docZoomLabel" style="min-width:44px; text-align:center;">100%</span>
-              <button type="button" class="btn btn-sm" id="btnZoomIn" title="放大">+</button>
-            </div>
-          </div>
-
-          <div class="doc-stage-scroll" id="docStageScroll">
-            <!-- 空状态引导上传区 -->
-            <div class="dropzone" id="docEmptyDropzone" style="max-width:540px; width:100%; margin:auto;">
-              <p class="dropzone-title">拖入或选择需要盖章的文件</p>
-              <p class="dropzone-desc">
-                支持 <strong>PDF 合同 (.pdf)</strong>、<strong>Word 文档 (.docx)</strong>、<strong>扫描件或照片 (.jpg / .png / 多图合并)</strong><br>
-                按真实 A4 毫米比例精准标定公章大小，支持正片叠底透字与跨页骑缝章
-              </p>
-              <div class="btn-row">
-                <button type="button" class="btn btn-primary" id="btnPickDocMain">选择本地文件盖章</button>
-                <button type="button" class="btn btn-soft" id="btnLoadDemoContractMain">载入双页示例合同</button>
-              </div>
-            </div>
-
-            <!-- PDF / 图片 页面容器 -->
-            <div id="rasterPagesHost" style="display:none; flex-direction:column; align-items:center; gap:24px; width:100%;"></div>
-
-            <!-- Word (.docx) 原生渲染容器（保留 div.docx-wrapper > section.docx 选择器结构） -->
-            <div id="docxPagesHost" style="display:none; width:100%;"></div>
+          <div class="seam" id="seamBox" hidden>
+            <label>盖在<select id="seamSide"><option value="right">右边</option><option value="left">左边</option></select></label>
+            <label>切法<select id="seamPad"><option value="0">整枚等分</option><option value="1">首尾留边</option></select></label>
+            <label>高度<input type="range" id="seamAt" min="8" max="92" value="50"></label>
+            <label>页码<input type="text" id="seamPages" placeholder="全部，或 1-3,5" inputmode="numeric"></label>
+            <button type="button" class="link" id="seamOff">不盖骑缝章</button>
           </div>
         </div>
-
-        <!-- 右栏：当前印章属性、跨页骑缝章与多格式导出 -->
-        <aside style="display:grid; gap:14px;">
-          <!-- 选中印章 / 文字精细调节 -->
-          <div class="panel-card">
-            <div class="card-head">
-              <h2 class="card-title">当前选中项调整</h2>
-              <span class="card-sub" id="selStampBadge">未选中</span>
-            </div>
-            <div class="card-body" id="selInspectorBody">
-              <div id="noSelHint" class="card-sub">
-                在左侧印章夹点击「加盖选中印章」，或点击文档上已放置的印章可微调物理毫米尺寸、旋转角度、印泥透字与批量复制。
-              </div>
-
-              <div id="stampInspectorControls" style="display:none;">
-                <div class="ctrl-group" id="textEditRow" style="display:none;">
-                  <div class="ctrl-label"><label for="selTextContent">文字内容</label></div>
-                  <input type="text" class="input-field" id="selTextContent">
-                </div>
-
-                <div class="ctrl-group">
-                  <div class="ctrl-label"><span>快捷尺寸规格</span></div>
-                  <select class="select-field" id="selPresetSize" style="margin-bottom:8px;">
-                    <option value="custom">当前尺寸（自由调整）</option>
-                    <option value="official_42">企业公章 42 × 42 mm</option>
-                    <option value="contract_40">合同专用章 40 × 40 mm</option>
-                    <option value="finance_38">财务专用章 38 × 38 mm</option>
-                    <option value="invoice_4030">发票椭圆章 40 × 30 mm</option>
-                    <option value="legal_20">法人私章 20 × 20 mm</option>
-                    <option value="sign_3616">手写签名 36 × 16 mm</option>
-                  </select>
-                  <div class="grid-2">
-                    <label class="card-sub">宽 (mm)<input type="number" class="input-field" id="selWMm" step="0.5" min="4" max="200"></label>
-                    <label class="card-sub">高 (mm)<input type="number" class="input-field" id="selHMm" step="0.5" min="4" max="200"></label>
-                  </div>
-                </div>
-
-                <div class="ctrl-group">
-                  <div class="ctrl-label">
-                    <label for="selRotRange">旋转角度</label>
-                    <span class="ctrl-val" id="selRotVal">0°</span>
-                  </div>
-                  <input type="range" id="selRotRange" min="-180" max="180" step="1" value="0">
-                </div>
-
-                <div class="ctrl-group">
-                  <div class="ctrl-label">
-                    <label for="selOpacityRange">印泥浓度（不透明度）</label>
-                    <span class="ctrl-val" id="selOpacityVal">92%</span>
-                  </div>
-                  <input type="range" id="selOpacityRange" min="25" max="100" step="1" value="92">
-                </div>
-
-                <div class="ctrl-group" id="selSealOnlyOpts">
-                  <div class="ctrl-label">
-                    <label for="selMottledRange">仿真印泥斑驳纹理</label>
-                    <span class="ctrl-val" id="selMottledVal">4%</span>
-                  </div>
-                  <input type="range" id="selMottledRange" min="0" max="30" step="1" value="4">
-
-                  <label class="switch-row" style="margin-top:4px;">
-                    <span>正片叠底透字（黑字在红印下清晰可见）</span>
-                    <input type="checkbox" id="selMultiplyChk" checked>
-                  </label>
-                </div>
-
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:10px;">
-                  <button type="button" class="btn btn-sm" id="btnCopyAllPages">复制到全部页</button>
-                  <button type="button" class="btn btn-sm" id="btnDeleteSelected" style="color:var(--cinnabar);">删除此项</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 跨页骑缝章面板 -->
-          <div class="panel-card">
-            <div class="card-head">
-              <h2 class="card-title">跨页骑缝章</h2>
-              <label style="display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600; cursor:pointer;">
-                <input type="checkbox" id="chkSeamEnable" style="width:17px; height:17px; accent-color:var(--cinnabar);"> 启用
-              </label>
-            </div>
-            <div class="card-body" id="seamControlsWrap" style="display:none;">
-              <div class="ctrl-group">
-                <div class="ctrl-label"><span>骑缝位置与切片策略</span></div>
-                <div class="grid-2" style="margin-bottom:8px;">
-                  <select class="select-field" id="seamSideSelect">
-                    <option value="right">右侧页边骑缝</option>
-                    <option value="left">左侧页边骑缝</option>
-                  </select>
-                  <select class="select-field" id="seamPadModeSelect">
-                    <option value="0">完整等分切章</option>
-                    <option value="1">首尾留边防切碎</option>
-                  </select>
-                </div>
-                <div class="ctrl-label">
-                  <label for="seamYRange">垂直高度位置（也可直接在页边上下拖动）</label>
-                  <span class="ctrl-val" id="seamYVal">50%</span>
-                </div>
-                <input type="range" id="seamYRange" min="10" max="90" value="50">
-              </div>
-              <div class="ctrl-group">
-                <div class="ctrl-label"><label for="seamPageRangeInput">加盖页码范围（留空＝全部页）</label></div>
-                <input type="text" class="input-field" id="seamPageRangeInput" placeholder="例如：1-5 或留空覆盖全书">
-              </div>
-            </div>
-          </div>
-
-          <!-- 多格式导出面板 -->
-          <div class="panel-card">
-            <div class="card-head">
-              <h2 class="card-title">导出盖章成品</h2>
-              <span class="card-sub" id="docFormatBadge">未载入文档</span>
-            </div>
-            <div class="card-body" style="display:grid; gap:8px;">
-              <button type="button" class="btn btn-primary btn-block" id="btnExportPrimaryPdf" disabled>
-                导出高清盖章 PDF (.pdf)
-              </button>
-              <button type="button" class="btn btn-block" id="btnExportScanPdf" disabled title="将印章与纸面彻底融合栅格化，防止对方提取印章图层">
-                导出防抠章仿真扫描版 PDF
-              </button>
-              <button type="button" class="btn btn-soft btn-block" id="btnExportDocx" style="display:none;" disabled>
-                导出原格式可编辑 Word (.docx)
-              </button>
-              <button type="button" class="btn btn-block" id="btnExportImages" disabled>
-                导出高清盖章图片 (.png)
-              </button>
-              <button type="button" class="btn btn-sm" id="btnClearAllStamps" disabled>清空文档上全部印章</button>
-            </div>
-          </div>
-        </aside>
+        <div class="pages" id="pages"></div>
       </div>
     </section>
+
+    <footer class="foot">
+      <p><strong>隐私与安全保障：</strong>本工具全部图像处理、文档解析与导出均在您的浏览器本地内存中完成，不连接任何后端处理接口，您的印章、签名与合同文件绝不会上传至任何服务器。本机印章夹仅保存在当前设备浏览器存储中，可随时一键清空。</p>
+      <p><strong>合规使用提示：</strong>本工具仅限用于已获合法授权的印章图像排版整理与正式授权文件签署辅助。请严格遵守《中华人民共和国电子签名法》及相关印章管理法规，严禁用于任何未经授权的伪造、变造或冒用行为。</p>
+    </footer>
   </main>
 
-  <footer class="site-footer">
-    <div><strong>隐私与安全保障：</strong>本工具全部图像处理、文档解析与导出均在您的浏览器本地内存中完成，不连接任何后端处理接口，您的印章、签名与合同文件绝不会上传至任何服务器。本机印章夹仅保存在当前设备浏览器存储中，可随时一键清空。</div>
-    <div style="margin-top:4px;"><strong>合规使用提示：</strong>本工具仅限用于已获合法授权的印章图像排版整理与正式授权文件签署辅助。请严格遵守《中华人民共和国电子签名法》及相关印章管理法规，严禁用于任何未经授权的伪造、变造或冒用行为。</div>
-  </footer>
-
-  <!-- 印章夹管理与手机微信长按保存/分享弹窗 -->
-  <div class="modal-backdrop" id="exportModal" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
-    <div class="modal-box">
-      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
-        <h3 id="exportModalTitle" style="margin:0; font-size:16px;">文件已生成</h3>
-        <button type="button" class="icon-btn" id="btnCloseModal" aria-label="关闭">关闭</button>
-      </div>
-      <div id="exportModalBody" class="card-sub" style="font-size:13px; color:var(--ink-2);"></div>
-      <img id="exportModalImg" class="modal-preview-img" alt="导出图像预览" style="display:none;">
-      <div style="display:grid; gap:8px; margin-top:12px;">
-        <button type="button" class="btn btn-primary btn-block" id="btnModalShare" style="display:none;">调用系统分享 / 发送给微信好友</button>
-        <button type="button" class="btn btn-block" id="btnModalRedownload">再次下载文件</button>
-      </div>
-    </div>
+  <!-- 点中一枚章时出现 -->
+  <div class="selbar" id="selbar" hidden>
+    <input type="text" id="selText" maxlength="40" aria-label="文字内容" hidden>
+    <label>宽<button type="button" data-nud="-1" aria-label="小一点">－</button><input type="number" id="selW" min="5" max="150" step="0.5" inputmode="decimal"><button type="button" data-nud="1" aria-label="大一点">＋</button><em>毫米</em></label>
+    <label>角度<input type="range" id="selRot" min="-45" max="45" value="0"></label>
+    <label class="lite">浓度<input type="range" id="selAlpha" min="30" max="100" value="100"></label>
+    <label class="lite" id="grainLab">斑驳<input type="range" id="selGrain" min="0" max="60" value="0"></label>
+    <span class="acts"><button type="button" class="btn sm" id="selAll">每页都盖</button><button type="button" class="btn sm" id="selCopy">复制</button><button type="button" class="btn sm warn" id="selDel">删除</button></span>
   </div>
 
-  <div class="toast" id="appToast" role="status" aria-live="polite"></div>
+  <!-- 在照片上框一下 / 点颜色 -->
+  <dialog class="dlg wide" id="boxDlg">
+    <p class="dt"><b id="boxTitle">在印章外面框一圈</b><span id="boxPager" hidden><button type="button" class="btn sm" id="boxPrev">上一页</button><em id="boxPage"></em><button type="button" class="btn sm" id="boxNext">下一页</button></span></p>
+    <div class="boxview" id="boxView"><canvas id="boxCv"></canvas><span class="rub" id="rub" hidden></span></div>
+    <div class="row end"><button type="button" class="btn" id="boxCancel">取消</button><button type="button" class="btn pri" id="boxOk" disabled>就提这一块</button></div>
+  </dialog>
 
-  <!-- 本地打包零外链依赖 -->
-  <script src="assets/seal/vendor/pdf.min.js"></script>
-  <script src="assets/seal/vendor/pdf-lib.min.js"></script>
-  <script src="assets/seal/vendor/jszip.min.js"></script>
-  <script src="assets/seal/vendor/docx-preview.min.js"></script>
-  <script src="assets/seal/vendor/html2canvas.min.js"></script>
-  <script src="assets/seal/seal-extract.js"></script>
-  <script src="assets/seal/seal-doc.js"></script>
-  <script src="assets/seal/seal-ui.js"></script>
+  <!-- 下载 -->
+  <dialog class="dlg" id="outDlg">
+    <p class="dt"><b id="outTitle">下载</b><button type="button" class="x" id="outClose" aria-label="关闭">×</button></p>
+    <div id="outPick">
+      <button type="button" class="opt" data-out="pdf"><b>PDF</b><span>最常用。放大不糊，印章单独一层</span></button>
+      <button type="button" class="opt" data-out="docx" id="optDocx"><b>Word</b><span>还能接着改字，章也在里面</span></button>
+      <button type="button" class="opt" data-out="img" id="optImg"><b>图片</b><span>每页一张，微信里直接发</span></button>
+      <button type="button" class="opt" data-out="scan"><b>扫描版 PDF</b><span>章和字压成一张图，别人抠不走章</span></button>
+    </div>
+    <div id="outDone" hidden>
+      <p class="okline" id="outName"></p>
+      <div id="outPics"></div>
+      <p class="hint" id="outHint" hidden></p>
+      <div class="row"><a class="btn pri" id="outAgain" download>再下一次</a><button type="button" class="btn" id="outShare" hidden>发给别人</button><button type="button" class="btn" id="outOther">换个格式</button><button type="button" class="btn" id="outNext">换个文件继续盖</button></div>
+    </div>
+  </dialog>
+
+  <!-- 文件上已经有章，又选了一枚新的 -->
+  <dialog class="dlg" id="useDlg">
+    <p class="dt"><b>这一枚怎么盖？</b></p>
+    <button type="button" class="opt" id="useSwap"><b>换掉文件上那一枚</b><span>位置不变</span></button>
+    <button type="button" class="opt" id="useAdd"><b>再加盖一枚</b><span>原来那枚留着，这枚放旁边</span></button>
+    <div class="row end"><button type="button" class="btn" id="useNo">先不盖</button></div>
+  </dialog>
+
+  <!-- 问一句话 -->
+  <dialog class="dlg" id="askDlg"><form method="dialog" id="askForm"><p class="dt"><b id="askTitle"></b></p><input id="askInput" autocomplete="off"><div class="row end"><button type="button" class="btn" id="askNo">取消</button><button type="submit" class="btn pri">好</button></div></form></dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="dragmask" id="dragMask" hidden>松手就行</div>
+  <input type="file" id="sealFile" accept="image/*,.pdf,application/pdf" hidden>
+  <input type="file" id="shootFile" accept="image/*" capture="environment" hidden>
+  <input type="file" id="docFile" accept=".pdf,.docx,image/*,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
+
+  <script src="assets/seal/seal-sr.js?v=1225a" defer></script>
+  <script src="assets/seal/seal-extract.js?v=1225a" defer></script>
+  <script src="assets/seal/seal-doc.js?v=1225a" defer></script>
+  <script src="assets/seal/seal-ui.js?v=1225a" defer></script>
 </body>
 </html>
