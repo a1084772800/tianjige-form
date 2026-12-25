@@ -248,8 +248,17 @@
     g.forEach(function (q) { if (q.n > 1 && q.r > .84 && q.s.hasAttribute('data-tight')) less(q); }); for (var t = 0; hint && sum() > hint && t < 60; t++) { var b = null; g.forEach(function (q) { if (q.n > 1 && q.r > .8 && (!b || q.r > b.r)) b = q; }); if (!b) break; less(b); }
     return g.map(function (q) { return q.z; });
   }
+  /* 一行末尾挂到页边外的空格，带下划线的会伸出一截横线：换成不占宽的，断行不变 */
+  function trimHang(win, art) {
+    var g = win.document.createRange(), one = function (n, i) { g.setStart(n, i); g.setEnd(n, i + 1); return g.getBoundingClientRect(); };
+    Array.prototype.forEach.call(art.querySelectorAll('p'), function (p) {
+      if (!/[ \u3000][^]*\S/.test(p.textContent)) return; var w = win.document.createTreeWalker(p, 4), n, on = [], R = p.getBoundingClientRect().right + 1; while ((n = w.nextNode())) if (/[ \u3000]/.test(n.data)) on.push(n);
+      on.forEach(function (n) { g.selectNodeContents(n); if (g.getBoundingClientRect().right <= R || !/underline/.test(win.getComputedStyle(n.parentNode).textDecorationLine || win.getComputedStyle(n.parentNode).textDecoration)) return; n.data = n.data.replace(/[ \u3000]+/g, function (m, at) { return at + m.length === n.data.length && !after(p, n) ? m : one(n, at + m.length - 1).right > R ? '\u200b' : m; }); });
+    });
+    function after(p, n) { g.setStartAfter(n); g.setEndAfter(p.lastChild); return /\S/.test(g.toString()); }
+  }
   function layoutSection(win, sec, zoom, css, pages, paras, fl) {
-    var g = cutUp(win, sec, zoom), art = g.art, W = g.W, H = g.H, top = g.top, aTop = g.aTop, ht = g.ht, cuts = g.cuts, mm = 25.4 / 96;
+    var g = cutUp(win, sec, zoom), art = g.art; trimHang(win, art); var W = g.W, H = g.H, top = g.top, aTop = g.aTop, ht = g.ht, cuts = g.cuts, mm = 25.4 / 96;
     var pOf = function (y) { for (var i = cuts.length - 1; i > 0; i--) if (y >= cuts[i] - 1) return i; return 0; }, sl = sec.getBoundingClientRect().left, put = putBack(win, sec, art, fl || [], { W: W, H: H, top: top, aTop: aTop, sl: sl, cuts: cuts, pOf: pOf });
     var base = pages.length, shut = cuts.length < 2 ? [] : Array.prototype.filter.call(art.querySelectorAll('table'), function (t) { return !t.parentNode.closest('td') && t.rows[0] && t.rows[0].cells[0]; }).map(function (t) { var r = t.getBoundingClientRect(), k = win.getComputedStyle(t.rows[Math.min(1, t.rows.length - 1)].cells[0]); return [r.top - aTop, r.bottom - aTop, r.left - sl, r.width, k.borderLeftStyle === 'none' ? '' : (parseFloat(k.borderLeftWidth) || 1) + 'px ' + k.borderLeftStyle + ' ' + k.borderLeftColor]; }).filter(function (q) { return q[4]; }); cuts.forEach(function (y, i) { var y1 = i + 1 < cuts.length ? cuts[i + 1] : Math.max(ht, y + 1), c = sec.cloneNode(true); [y, i + 1 < cuts.length ? y1 : 0].forEach(function (v) { if (v) shut.forEach(function (q) { if (v <= q[0] + 1 || v >= q[1] - 1) return; var d = c.appendChild(sec.ownerDocument.createElement('div')); d.setAttribute('style', 'position:absolute;z-index:2;left:' + q[2].toFixed(2) + 'px;width:' + q[3].toFixed(2) + 'px;top:' + (top + v - y - (v === y ? 0 : 1)).toFixed(2) + 'px;height:0;border-top:' + q[4]); }); }); pages.push(docxPage(c, css, W, H, y, y1, zoom, pages.length, put[i])); });
     put.forEach(function (a, i) { a.forEach(function (q) { var f = q.f; if (!f.art || f.rot) return; var s2 = f.art.parentNode.getBoundingClientRect().left, t2 = f.art.getBoundingClientRect().top; Array.prototype.forEach.call(f.art.querySelectorAll('p'), function (p) { paraLines(win, p, t2).forEach(function (l) { pages[base + i].text.push({ text: l.text, xs: l.xs.map(function (x) { return (x - s2 + q.x) * mm; }), end: (l.end - s2 + q.x) * mm, y: (q.y + f.pad[0] + f.dy + l.y) * mm, h: l.h * mm }); }); }); }); });
