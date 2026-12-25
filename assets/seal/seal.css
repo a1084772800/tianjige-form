@@ -83,6 +83,7 @@ input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border-radius
 .view.brush { cursor: crosshair; touch-action: none; }
 .cut { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .28); pointer-events: none; }
 .cmp { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; font-size: 13.5px; color: var(--ink-2); }
+.look { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .look .btn { flex-direction: column; gap: 1px; min-height: 50px; padding: 5px 8px; line-height: 1.35; } .look b { font-weight: 600; font-size: 14.5px; } .look small { font-size: 12px; color: var(--ink-3); } .look .on small { color: inherit; }
 .alts { display: flex; gap: 8px; overflow-x: auto; padding: 2px; } .alts button { flex: none; width: 62px; height: 62px; padding: 3px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; } .alts canvas { width: 100%; height: 100%; object-fit: contain; display: block; } .alts .on { border-color: var(--cinnabar); }
 .meta { display: flex; flex-wrap: wrap; gap: 8px; } .meta #sealName { flex: 1 1 96px; width: 96px; } .meta select { flex: 1 1 150px; } .mm { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-2); } .mm input { width: 82px; }
 .saved { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--ink-3); }

@@ -5,7 +5,7 @@
   var wide = matchMedia('(min-width:960px)'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches, WX = /MicroMessenger/i.test(navigator.userAgent), TOUCH = matchMedia('(pointer: coarse)').matches;
   var SIZES = { round: [[42, '公章'], [40, '合同章'], [38, '财务章']], oval: [[40, '发票章'], [45, '大号发票章']], square: [[20, '法人章'], [18, '小方章'], [25, '大方章']], free: [[36, '签名'], [28, '小号签名'], [50, '大号签名']] };
   var KIND = { round: '公章', oval: '发票章', square: '法人章', free: '签名' }, INKS = [['', '自动', 'conic-gradient(#C8161E 0 34%, #1B3FAE 0 67%, #15181D 0)'], ['#C8161E', '红', '#C8161E'], ['#1B3FAE', '蓝', '#1B3FAE'], ['#6A2BA8', '紫', '#6A2BA8'], ['#15181D', '黑', '#15181D']];
-  function fresh() { return { color: '', rot: 0, level: 0, weight: 0, fix: true, bridge: true, straight: true, strokes: [] }; }
+  function fresh() { return { color: '', rot: 0, level: 0, weight: 0, real: true, fix: true, bridge: true, straight: true, strokes: [] }; }
   var S = { step: 1, view: 'empty', busy: null, src: null, ses: null, it: null, box: null, opt: fresh(), mmW: 42, seal: null, brush: '', doc: null, signs: [], side: '', stamps: [], seam: { on: false, side: 'right', at: .5, pages: '', pad: 0, art: null }, sel: 0, undo: [], redo: [], zoom: 1, job: 0, djob: 0, out: null };
   window.SealApp = S; var uid = 0, P = [];
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
@@ -73,7 +73,7 @@
       var it = await X.pick(S.ses, box, { mode: o.mode, dir: o.dir, exact: o.exact, onStep: function (s, f) { if (job === S.job) busy(s, f); } }); if (job !== S.job) return; await rest(0);
       S.it = it; S.box = box; S.opt = fresh(); if (o.color) S.opt.color = o.color; begin(it.type, realMm(it.type, box), box); bake(true); if (job !== S.job) return;
       shown(true);
-    } catch (e) { if (job !== S.job) return; busy(); view(S.seal && S.seal.url ? 'ready' : 'empty'); if (window.console) console.warn(e); frame('这一块没描出来。在印章外面重新框一圈', 'box'); }
+    } catch (e) { if (job !== S.job) return; busy(); view(S.seal && S.seal.url ? 'ready' : 'empty'); if (window.console) console.warn(e); frame('这一块没抠出来。在印章外面重新框一圈', 'box'); }
   }
   /* 按当前参数出成品。full＝拿去盖的那一份，拖滑杆时先出小的 */
   function bake(full) {
@@ -82,8 +82,8 @@
   var rq = 0; function soon() { if (!rq) rq = requestAnimationFrame(function () { rq = 0; if (S.it) bake(false); }); }
   function settle() { if (!S.it) return; if (rq) { cancelAnimationFrame(rq); rq = 0; } bake(true); sync(); keep(); }
   function shown(fromPhoto) {
-    busy(); view('ready'); $('cmpRow').hidden = $('tuneBtn').hidden = $('orgCv').hidden = $('cutLine').hidden = !fromPhoto; tuneOpen(false); tunePaint(); sizes(); $('sealName').value = S.seal.name; alts();
-    var px = fromPhoto && S.box ? Math.round(Math.max(S.box.w, S.box.h)) : 999, h = px < 300 ? '照片里这枚章只有 ' + px + ' 个点宽，已经尽量补清。靠近重拍，让章占满大半个画面，笔画会更利。' : fromPhoto && S.it.how === 'plain' && px < 700 ? '这台设备用不了补清，先按普通放大处理。换台手机或电脑打开，会更清楚。' : ''; $('sealHint').hidden = !h; $('sealHint').textContent = h;
+    busy(); view('ready'); $('cmpRow').hidden = $('lookRow').hidden = $('tuneBtn').hidden = $('orgCv').hidden = $('cutLine').hidden = !fromPhoto; tuneOpen(false); tunePaint(); sizes(); $('sealName').value = S.seal.name; alts();
+    var px = fromPhoto && S.box ? Math.round(Math.max(S.box.w, S.box.h)) : 999, h = px < 300 ? '照片里这枚章只有 ' + px + ' 个点宽，放大看会有点糊。靠近重拍，让章占满大半个画面，就更清楚。' : fromPhoto && S.it.how === 'plain' && px < 700 ? '这台设备用不了补清，先按普通放大处理。换台手机或电脑打开，会更清楚。' : ''; $('sealHint').hidden = !h; $('sealHint').textContent = h;
     if (fromPhoto) sweep(); keep(); if (S.doc) { if (!S.stamps.some(function (s) { return s.kind === 'seal'; })) autoPlace(); else sync(); } go(); warm();
   }
   function toTop() { $('paneSeal').scrollTop = 0; if (!wide.matches) window.scrollTo(0, 0); }
@@ -110,11 +110,13 @@
   function tuneOpen(on) { $('tune').hidden = !on; $('sealReady').classList.toggle('tuning', on); document.documentElement.style.setProperty('--top', document.querySelector('.top').offsetHeight + 'px'); $('tuneBtn').setAttribute('aria-expanded', on); $('tuneBtn').textContent = on ? '收起精修' : '不满意？精修'; if (!on) brush(''); }
   $('tuneBtn').onclick = function () { var on = $('tune').hidden, w = wide.matches; tuneOpen(on); if (!on) return toTop(); var y = $('tune').getBoundingClientRect().top - $('view').offsetHeight - 14 - (w ? $('paneSeal').getBoundingClientRect().top : document.querySelector('.top').offsetHeight); (w ? $('paneSeal') : window).scrollBy({ top: y, behavior: calm ? 'auto' : 'smooth' }); };
   $('tuneDone').onclick = function () { tuneOpen(false); toTop(); };
-  function tunePaint() { var o = S.opt; $('levelR').value = Math.round(o.level * 100); $('levelO').textContent = signed(o.level * 100); $('weightR').value = Math.round(o.weight * 100); $('weightO').textContent = signed(o.weight * 100); $('rotR').value = o.rot; $('rotO').textContent = o.rot + '°'; $('fixC').checked = o.fix; $('bridgeC').checked = o.bridge; $('straightC').checked = o.straight; var b = $('swatches'); b.textContent = ''; INKS.forEach(function (k) { var e = el('button', o.color === k[0] ? 'on' : ''); e.type = 'button'; e.style.background = k[2]; e.title = k[1]; e.setAttribute('aria-label', '颜色：' + k[1]); e.onclick = function () { tint(k[0]); }; b.appendChild(e); }); var e = el('button', 'src' + (o.color === 'src' ? ' on' : ''), '照片原色'); e.type = 'button'; e.onclick = function () { tint('src'); }; b.appendChild(e); var l = el('label', '', '自定义'), i = el('input'); i.type = 'color'; i.value = /^#/.test(o.color) ? o.color : '#C8161E'; i.onchange = function () { tint(this.value); }; l.appendChild(i); b.appendChild(l); }
+  function tunePaint() { var o = S.opt; $('levelR').value = Math.round(o.level * 100); $('levelO').textContent = signed(o.level * 100); $('weightR').value = Math.round(o.weight * 100); $('weightO').textContent = signed(o.weight * 100); $('rotR').value = o.rot; $('rotO').textContent = o.rot + '°'; $('fixC').checked = o.fix; $('fixC').parentNode.hidden = o.real; document.querySelectorAll('[data-look]').forEach(function (b) { var on = (b.dataset.look === 'real') === !!o.real; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); $('bridgeC').checked = o.bridge; $('straightC').checked = o.straight; var b = $('swatches'); b.textContent = ''; INKS.forEach(function (k) { var e = el('button', o.color === k[0] ? 'on' : ''); e.type = 'button'; e.style.background = k[2]; e.title = k[1]; e.setAttribute('aria-label', '颜色：' + k[1]); e.onclick = function () { tint(k[0]); }; b.appendChild(e); }); var e = el('button', 'src' + (o.color === 'src' ? ' on' : ''), '照片原色'); e.type = 'button'; e.onclick = function () { tint('src'); }; b.appendChild(e); var l = el('label', '', '自定义'), i = el('input'); i.type = 'color'; i.value = /^#/.test(o.color) ? o.color : '#C8161E'; i.onchange = function () { tint(this.value); }; l.appendChild(i); b.appendChild(l); }
   function signed(v) { v = Math.round(v); return v > 0 ? '+' + v : String(v); } function tint(c) { S.opt.color = c; tunePaint(); settle(); }
   [['levelR', 'level'], ['weightR', 'weight']].forEach(function (k) { $(k[0]).oninput = function () { S.opt[k[1]] = this.value / 100; $(k[1] + 'O').textContent = signed(+this.value); cancelAnimationFrame(sw); cmp(100); soon(); }; $(k[0]).onchange = settle; });
   $('rotR').oninput = function () { S.opt.rot = +this.value; $('rotO').textContent = S.opt.rot + '°'; cmp(100); soon(); }; $('rotR').onchange = settle;
   document.querySelectorAll('[data-rot]').forEach(function (b) { b.onclick = function () { var d = +b.dataset.rot; S.opt.rot = d ? ((S.opt.rot + d + 540) % 360) - 180 : 0; tunePaint(); settle(); }; });
+  /* 样子：照片原样（默认）｜描清楚。两种摆位差一点点，涂抹过的不带过去 */
+  document.querySelectorAll('[data-look]').forEach(function (b) { b.onclick = function () { var r = b.dataset.look === 'real'; if (!S.it || S.opt.real === r) return; S.opt.real = r; S.opt.strokes = []; cmp(100); tunePaint(); settle(); }; });
   [['fixC', 'fix'], ['bridgeC', 'bridge'], ['straightC', 'straight']].forEach(function (k) { $(k[0]).onchange = function () { S.opt[k[1]] = this.checked; if (k[1] === 'straight') S.opt.strokes = []; settle(); }; });
   document.querySelectorAll('#bgs button').forEach(function (b) { b.onclick = function () { $('view').dataset.bg = b.dataset.bg; document.querySelectorAll('#bgs button').forEach(function (x) { x.classList.toggle('on', x === b); }); cmp(100); }; });
   function brush(m) { S.brush = m; $('view').classList.toggle('brush', !!m); $('brushRow').hidden = !m; document.querySelectorAll('[data-brush]').forEach(function (b) { b.classList.toggle('on', b.dataset.brush === m); }); if (m) { cancelAnimationFrame(sw); cmp(100); } }

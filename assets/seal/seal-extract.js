@@ -1,5 +1,5 @@
 /* 印章提取引擎（全部在浏览器本机算，不连任何后台）
- * 找章 → 裁原图 → 放大补清 → 量纸色和墨浓 → 按明暗定边、按颜色认章 → 扶正（斜拍拉回正圆、五角星朝上）→ 重描外圈和五角星 → 出透明底高清图
+ * 找章 → 裁原图 → 放大补清 → 量纸色和墨浓 → 按明暗定边、按颜色认章 → 扶正（斜拍拉回正圆、五角星朝上）→ 照片原样（默认：深浅、毛边、断口都在）或描清楚（重描外圈和五角星、一色）→ 出透明底高清图
  * 前半是纯计算（不碰页面，node 里也能跑），最后一段才用画布。
  */
 (function (root) {
@@ -264,31 +264,33 @@
     /* 印泥自己吸光的配比：三个通道各占多少 */
     var V = [0, 0, 0], row = new Float32Array(w * 3), d = crop.data; for (y = 0; y < h; y++) { paperRow(pf, w, h, y, row); for (x = 0; x < w; x++) if (c[y * w + x] > hi * .5) { var p = (y * w + x) * 4; for (var k = 0; k < 3; k++) V[k] += Math.max(0, row[x * 3 + k] - LN[d[p + k]]); } }
     var sv = V[0] + V[1] + V[2] || 1; V = V.map(function (v) { return clamp(v / sv, .06, .7); }); sv = V[0] + V[1] + V[2]; V = V.map(function (v) { return v / sv; });
-    /* 墨浓 */
-    var D = new Float32Array(W * H), bd = big.data; row = new Float32Array(W * 3); for (y = 0; y < H; y++) { paperRow(pf, W, H, y, row); for (x = 0; x < W; x++) { p = (y * W + x) * 4; var o = x * 3; D[y * W + x] = (row[o] - LN[bd[p]]) * V[0] + (row[o + 1] - LN[bd[p + 1]]) * V[1] + (row[o + 2] - LN[bd[p + 2]]) * V[2]; } }
+    /* 墨浓：放大图一份，定边用；原裁图一份，「照片原样」用（深浅没被补清改过） */
+    function dens(im, W, H) { var D = new Float32Array(W * H), d = im.data, row = new Float32Array(W * 3); for (var y = 0; y < H; y++) { paperRow(pf, W, H, y, row); for (var x = 0; x < W; x++) { var p = (y * W + x) * 4, o = x * 3; D[y * W + x] = (row[o] - LN[d[p]]) * V[0] + (row[o + 1] - LN[d[p + 1]]) * V[1] + (row[o + 2] - LN[d[p + 2]]) * V[2]; } } return D; }
+    var D = dens(big, W, H), C = big === crop ? null : dens(crop, w, h), bd = big.data, o;
     var gate = new Float32Array(w * h), dm = dark ? null : new Float32Array(w * h);
     if (dm) { row = new Float32Array(w * 3); for (y = 0; y < h; y++) { paperRow(pf, w, h, y, row); for (x = 0; x < w; x++) { p = (y * w + x) * 4; dm[y * w + x] = Math.max(0, (row[x * 3] + row[x * 3 + 1] + row[x * 3 + 2] - LN[d[p]] - LN[d[p + 1]] - LN[d[p + 2]]) / 3); } } dm = gauss(dm, w, h, Math.max(.9, L / 330)); }
     /* 认印泥看「颜色差占墨浓的几成」，不看颜色差本身有多大：细笔画两样一起变淡，比值不变；黑字的比值接近零 */
     var pure = dark ? 1 : percentile(Float32Array.from(c, function (v, i) { return v / (dm[i] + .04); }), .5, function (i) { return c[i] > hi * .5; }) || .5;
     for (i = 0; i < gate.length; i++) gate[i] = dark ? 1 : sstep(.10, .30, c[i] / (dm[i] + .04) / pure) * sstep(.012, .035, c[i] / hi);
     var G = sampler(gate, w, h), ref = percentile(D, .8, function (i) { return D[i] > .3 && G((i % W + .5) / up - .5, ((i / W | 0) + .5) / up - .5) > .6; }) || .8; ref = clamp(ref, .22, 2.6);
-    for (i = 0; i < D.length; i++) D[i] = clamp(D[i] / ref, -.2, 1.5);
+    for (i = 0; i < D.length; i++) D[i] = clamp(D[i] / ref, -.2, 1.5); if (C) for (i = 0; i < C.length; i++) C[i] = clamp(C[i] / ref, -.2, 1.5);
     /* 压着黑字的地方：每个点拆成「印泥多少＋黑墨多少」，黑墨那份减掉。只在附近真有黑墨时才拆，免得照片颜色糊、把细红笔画也减没了 */
-    var br = null, bw = 0, bh = 0; if (!dark) {
+    var br = null, bw = 0, bh = 0, K = null; if (!dark) {
       var cV = V[0] * dir[0] + V[1] * dir[1] + V[2] * dir[2], kl = new Float32Array(w * h), anyK = 0; for (i = 0; i < kl.length; i++) kl[i] = dm[i] - c[i] / cV / 3;
       /* 照片的颜色那层比明暗糊，细红笔画的中心会假装发黑：抹开几个像素就抵消了，真黑字抹开还在 */
       kl = gauss(kl, w, h, 2.2 * L / 313); for (i = 0; i < kl.length; i++) if (kl[i] > .25) anyK++;
-      if (anyK > 20) { var rk = Math.max(1, Math.round(L / 170)), kw = gauss(maxmin(kl, w, h, rk, true), w, h, .8 * rk), KS = sampler(kw, w, h), bs = Math.min(1, 640 / L), nb, Ib, Kb, Nb; bw = Math.max(8, Math.round(w * bs)); bh = Math.max(8, Math.round(h * bs)); nb = bw * bh; Ib = new Float32Array(nb); Kb = new Float32Array(nb); Nb = new Float32Array(nb); row = new Float32Array(W * 3);
+      if (anyK > 20) { var rk = Math.max(1, Math.round(L / 170)), kw = gauss(maxmin(kl, w, h, rk, true), w, h, .8 * rk), KS = sampler(kw, w, h); K = kw; var bs = Math.min(1, 640 / L), nb, Ib, Kb, Nb; bw = Math.max(8, Math.round(w * bs)); bh = Math.max(8, Math.round(h * bs)); nb = bw * bh; Ib = new Float32Array(nb); Kb = new Float32Array(nb); Nb = new Float32Array(nb); row = new Float32Array(W * 3);
         for (y = 0; y < H; y++) { paperRow(pf, W, H, y, row); var by = Math.min(bh - 1, (y * bh / H) | 0) * bw; for (x = 0; x < W; x++) { i = y * W + x; o = x * 3; p = i * 4; var kk = 0, wk = sstep(.20, .32, KS((x + .5) / up - .5, (y + .5) / up - .5)); if (wk > 0) { var A0 = row[o] - LN[bd[p]], A1 = row[o + 1] - LN[bd[p + 1]], A2 = row[o + 2] - LN[bd[p + 2]]; kk = Math.max(0, (A0 + A1 + A2 - Math.max(0, A0 * dir[0] + A1 * dir[1] + A2 * dir[2]) / cV) / 3); D[i] -= wk * kk / ref; }
           var z = by + Math.min(bw - 1, (x * bw / W) | 0); Ib[z] += D[i]; Kb[z] += kk; Nb[z]++; } }
         for (i = 0; i < nb; i++) { Ib[i] /= Nb[i] || 1; Kb[i] /= Nb[i] || 1; }
+        if (C) { row = new Float32Array(w * 3); for (y = 0; y < h; y++) { paperRow(pf, w, h, y, row); for (x = 0; x < w; x++) { i = y * w + x; wk = sstep(.20, .32, kw[i]); if (!wk) continue; o = x * 3; p = i * 4; A0 = row[o] - LN[d[p]]; A1 = row[o + 1] - LN[d[p + 1]]; A2 = row[o + 2] - LN[d[p + 2]]; C[i] -= wk * Math.max(0, (A0 + A1 + A2 - Math.max(0, A0 * dir[0] + A1 * dir[1] + A2 * dir[2]) / cV) / 3) / ref; } } }
         br = bridge(Ib, Kb, bw, bh, Math.max(bw, bh)); } }
     /* 局部中点阈值：在一半大小的格子上算 */
     var BS = br && sampler(br, bw, bh), hw = Math.max(1, W >> 1), hh = Math.max(1, H >> 1), dh = new Float32Array(hw * hh); for (y = 0; y < hh; y++) for (x = 0; x < hw; x++) { o = 2 * y * W + 2 * x; dh[y * hw + x] = (D[o] + D[o + 1] + D[o + W] + D[o + W + 1]) / 4; if (BS) dh[y * hw + x] = Math.max(dh[y * hw + x], BS((x + .5) * bw / hw - .5, (y + .5) * bh / hh - .5)); }
     var rr = Math.max(2, Math.round(2.3 * up / 2 * Math.max(1, L / 420))), Mx = maxmin(dh, hw, hh, rr, true), Mn = maxmin(dh, hw, hh, rr, false); boxBlur(Mx, hw, hh, rr * .6, 2); boxBlur(Mn, hw, hh, rr * .6, 2);
     var T = new Float32Array(hw * hh); for (i = 0; i < T.length; i++) T[i] = Mn[i] + .5 * (Mx[i] - Mn[i]);
     var LT = lineDrop(dh, T, hw, hh, 2.4 * up / 2 * Math.max(1, L / 420));
-    var m = { w: w, h: h, W: W, H: H, up: up, D: D, T: T, LT: LT, hw: hw, hh: hh, gate: gate, bridge: br, bw: bw, bh: bh, big: big, pf: pf, dark: dark, mode: mode, ref: ref, hi: hi, V: V, pure: pure };
+    var m = { w: w, h: h, W: W, H: H, up: up, D: D, C: C, K: K, T: T, LT: LT, hw: hw, hh: hh, gate: gate, bridge: br, bw: bw, bh: bh, big: big, pf: pf, dark: dark, mode: mode, ref: ref, hi: hi, V: V, pure: pure };
     /* 认形：在最长边 ≤560 的格子上 */
     var gs = Math.min(1, 560 / Math.max(W, H)), gw = Math.round(W * gs), gh = Math.round(H * gs), ink = new Float32Array(gw * gh), Ds = sampler(gauss(D, W, H, Math.min(2, .45 / gs)), W, H), Ts = sampler(T, hw, hh);
     for (y = 0; y < gh; y++) for (x = 0; x < gw; x++) { var X = (x + .5) / gs - .5, Y = (y + .5) / gs - .5, gg = G((X + .5) / up - .5, (Y + .5) / up - .5); ink[y * gw + x] = clamp((Ds(X, Y) - clamp(Ts((X + .5) / 2 - .5, (Y + .5) / 2 - .5), .36, .55)) * 6 + .5, 0, 1) * gg; }
@@ -298,11 +300,11 @@
   }
 
   /* ───────── 五、出图：把墨浓按摆正后的位置重取一次，再定边 ───────── */
-  /* o：{size 最长边像素, straight 扶正, fix 重描外圈和星, level −1…1 淡墨留多少, weight −1…1 粗细, bridge 接断笔, clean 去渣, smooth 顺笔画, strokes 涂抹}。手动转角在最后画布上转，不在这里 */
+  /* o：{size 最长边像素, real 照片原样, straight 扶正, fix 重描外圈和星, level −1…1 淡墨留多少, weight −1…1 粗细, bridge 接断笔, clean 去渣, smooth 顺笔画, strokes 涂抹}。手动转角在最后画布上转，不在这里 */
   function layout(m, o) {
     var g = m.g, S = o.size || 1600, r = {}, straight = o.straight !== false;
     if ((g.type === 'round' || g.type === 'oval') && straight && g.e) {
-      var ring = g.rings.length ? g.rings[g.rings.length - 1] : null, oval = g.type === 'oval', b = oval ? g.ratio : 1, rm = ring ? (ring[0] + ring[1]) / 2 : 1, hf = ring ? ring[2] : .02;
+      var ring = g.rings.length ? g.rings[g.rings.length - 1] : null, oval = g.type === 'oval', b = oval ? g.ratio : 1, rm = ring ? (ring[0] + ring[1]) / 2 : 1, hf = (ring ? ring[2] : .02) + (o.real ? .016 : 0);
       r.kind = g.type; r.g = g; r.k = (S / 2 - 3) / (rm + hf); r.w = S; r.h = oval ? 2 * Math.round((b * rm + hf) * r.k + 3) : S; r.far = rm + hf + .02;
       r.rot = oval ? 0 : g.rot; r.auto = r.rot; return r;
     }
@@ -325,7 +327,7 @@
     };
   }
   function resample(m, o) {
-    var L = layout(m, o), w = L.w, h = L.h, f = mapper(m, L), q = [0, 0, 0, 0, 0], D = m.D, W = m.W, H = m.H, d = new Float32Array(w * h), t = new Float32Array(w * h), lt = m.LT && new Float32Array(w * h), gt = new Float32Array(w * h), Ts = sampler(m.T, m.hw, m.hh), Ls = lt && sampler(m.LT, m.hw, m.hh), Gs = sampler(m.gate, m.w, m.h), Bs = m.bridge && o.bridge !== false && sampler(m.bridge, m.bw, m.bh), kx = m.bw / W, ky = m.bh / H, round = L.kind !== 'free';
+    var L = layout(m, o), w = L.w, h = L.h, f = mapper(m, L), q = [0, 0, 0, 0, 0], D = m.D, W = m.W, H = m.H, d = new Float32Array(w * h), t = new Float32Array(w * h), lt = m.LT && new Float32Array(w * h), gt = new Float32Array(w * h), Ts = sampler(m.T, m.hw, m.hh), Ls = lt && sampler(m.LT, m.hw, m.hh), Gs = sampler(m.gate, m.w, m.h), Bs = m.bridge && o.bridge !== false && sampler(m.bridge, m.bw, m.bh), kx = m.bw / W, ky = m.bh / H, round = L.kind !== 'free', N = o.real ? rawInk(m) : null, c = N && new Float32Array(w * h), Ns = N && cubic(N.a, m.w, m.h), edge = round && L.far - .004;
     /* 双三次（Catmull-Rom） */
     for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) { f(x, y, q); var i = y * w + x; if (round && q[4] > L.far * 1.06) { d[i] = 0; t[i] = .5; continue; }
       var X = q[0], Y = q[1]; if (X < 1 || Y < 1 || X > W - 3 || Y > H - 3) { d[i] = 0; t[i] = .5; continue; }
@@ -333,8 +335,47 @@
       var w0 = -.5 * a3 + a2 - .5 * a, w1 = 1.5 * a3 - 2.5 * a2 + 1, w2 = -1.5 * a3 + 2 * a2 + .5 * a, w3 = .5 * a3 - .5 * a2;
       var r0 = D[p] * w0 + D[p + 1] * w1 + D[p + 2] * w2 + D[p + 3] * w3; p += W; var r1 = D[p] * w0 + D[p + 1] * w1 + D[p + 2] * w2 + D[p + 3] * w3; p += W; var r2 = D[p] * w0 + D[p + 1] * w1 + D[p + 2] * w2 + D[p + 3] * w3; p += W; var r3 = D[p] * w0 + D[p + 1] * w1 + D[p + 2] * w2 + D[p + 3] * w3;
       d[i] = r0 * (-.5 * b3 + b2 - .5 * b) + r1 * (1.5 * b3 - 2.5 * b2 + 1) + r2 * (-1.5 * b3 + 2 * b2 + .5 * b) + r3 * (.5 * b3 - .5 * b2);
-      t[i] = Ts((X + .5) / 2 - .5, (Y + .5) / 2 - .5); if (lt) lt[i] = Ls((X + .5) / 2 - .5, (Y + .5) / 2 - .5); var cx = (X + .5) / m.up - .5, cy = (Y + .5) / m.up - .5; gt[i] = Gs(cx, cy); if (Bs) { var bv = Bs((X + .5) * kx - .5, (Y + .5) * ky - .5); if (bv > d[i]) d[i] = bv; if (bv > .3) gt[i] = Math.max(gt[i], sstep(.3, .5, bv)); } }
-    return { L: L, w: w, h: h, d: d, t: t, lt: lt, g: gt };
+      t[i] = Ts((X + .5) / 2 - .5, (Y + .5) / 2 - .5); if (lt) lt[i] = Ls((X + .5) / 2 - .5, (Y + .5) / 2 - .5); var cx = (X + .5) / m.up - .5, cy = (Y + .5) / m.up - .5; gt[i] = Gs(cx, cy); if (N && cx > 0 && cy > 0 && N.near[((cy + .5) | 0) * m.w + ((cx + .5) | 0)] > 0) c[i] = Math.max(0, Ns(cx, cy)) * (round ? 1 - sstep(edge - .008, edge, q[4]) : 1); if (Bs) { var bv = Bs((X + .5) * kx - .5, (Y + .5) * ky - .5); if (bv > d[i]) d[i] = bv; if (N && bv > .15 && bv > c[i]) c[i] = bv; if (bv > .3) gt[i] = Math.max(gt[i], sstep(.3, .5, bv)); } }
+    return { L: L, w: w, h: h, d: d, t: t, lt: lt, g: gt, c: c };
+  }
+  function cubic(a, W, H) { return function (x, y) { var x0 = x | 0, y0 = y | 0; if (x0 < 1 || y0 < 1 || x0 > W - 3 || y0 > H - 3) return a[clamp(Math.round(y), 0, H - 1) * W + clamp(Math.round(x), 0, W - 1)];
+    var t = x - x0, t2 = t * t, t3 = t2 * t, a0 = -.5 * t3 + t2 - .5 * t, a1 = 1.5 * t3 - 2.5 * t2 + 1, a2 = -1.5 * t3 + 2 * t2 + .5 * t, a3 = .5 * t3 - .5 * t2, u = y - y0, u2 = u * u, u3 = u2 * u, p = (y0 - 1) * W + x0 - 1, r0 = a[p] * a0 + a[p + 1] * a1 + a[p + 2] * a2 + a[p + 3] * a3; p += W; var r1 = a[p] * a0 + a[p + 1] * a1 + a[p + 2] * a2 + a[p + 3] * a3; p += W; var r2 = a[p] * a0 + a[p + 1] * a1 + a[p + 2] * a2 + a[p + 3] * a3; p += W; var r3 = a[p] * a0 + a[p + 1] * a1 + a[p + 2] * a2 + a[p + 3] * a3;
+    return r0 * (-.5 * u3 + u2 - .5 * u) + r1 * (1.5 * u3 - 2.5 * u2 + 1) + r2 * (-1.5 * u3 + 2 * u2 + .5 * u) + r3 * (.5 * u3 - .5 * u2); }; }
+
+  /* ───────── 照片原样：深浅、毛边、断口都照照片，不重描、不补眼、不磨滑，也不添照片里没有的花纹 ───────── */
+  /* 原裁图上的墨浓：小照片提一点锐，纸上的杂点和离得远的小渣去掉。a 墨浓，near 附近有没有墨 */
+  function rawInk(m) {
+    if (m.N) return m.N; var w = m.w, h = m.h, n = w * h, own = m.C || m.D, L = Math.max(w, h), u = Math.max(1, L / 313), amt = .8 * clamp((900 - L) / 500, 0, 1), sf = gauss(own, w, h, .8), pg = new Float32Array(n), i;
+    for (i = 0; i < n; i++) pg[i] = clamp(own[i], 0, 1) * m.gate[i]; var nb = gauss(pg, w, h, .8 * u), g2 = gauss(m.gate, w, h, .55 * u), far = gauss(pg, w, h, 1.5 * u), bin = new Uint8Array(n), a = new Float32Array(n);
+    for (i = 0; i < n; i++) bin[i] = far[i] > .06 ? 1 : 0; var cc = label4(bin, w, h), sum = new Float32Array(cc.n.length), min = 4 * u; for (i = 0; i < n; i++) if (bin[i]) sum[cc.lab[i]] += pg[i];
+    for (i = 0; i < n; i++) if (bin[i] && sum[cc.lab[i]] >= min) a[i] = Math.max(0, own[i] + amt * (own[i] - sf[i]) - .05) * sstep(.04, .22, nb[i]) * sstep(.05, .5, g2[i]);
+    return (m.N = { a: a, near: maxmin(a, w, h, 2, true) });
+  }
+  /* 成品上每一点墨有多厚（1＝正常一层）。边借补清那张的位置收一点，不然小照片放大后边是虚的 */
+  function natural(m, R, o) {
+    var w = R.w, h = R.h, n = w * h, S = Math.max(w, h), c = R.c, t = new Float32Array(n), wt = clamp(o.weight || 0, -1, 1), gain = 1.2 * Math.pow(2, clamp(o.level || 0, -1, 1)), i, x, y;
+    for (i = 0; i < n; i++) if (c[i] > .004) { var th = clamp(R.t[i], .30, .56); if (R.lt && R.lt[i] > .005) th = Math.max(.17, th - R.lt[i]); t[i] = c[i] * gain * (.5 + .5 * sstep(-.25, .20, R.d[i] - th)); }
+    /* 黑字压着圈和星的地方，照片里看不见印泥：只这几处按圈和星的位置补，墨的厚薄取旁边没压着的 */
+    var pl = m.K && plan(m, R, 0); if (pl) { var Ks = sampler(m.K, m.w, m.h), f = mapper(m, R.L), q = [0, 0, 0, 0, 0], st = 8, gw = Math.ceil(w / st), gh = Math.ceil(h / st), gv = new Float32Array(gw * gh), gn = new Float32Array(gw * gh), at = [], all = 0, cnt = 1e-6;
+      for (y = 0; y < h; y++) for (x = 0; x < w; x++) { var a = pl(x, y); if (a < 0) continue; f(x, y, q); i = y * w + x; var bk = sstep(.08, .22, Ks((q[0] + .5) / m.up - .5, (q[1] + .5) / m.up - .5)); if (bk > .01) at.push(i, a, bk); else if (a > .95) { var z = ((y / st) | 0) * gw + ((x / st) | 0); gv[z] += t[i]; gn[z]++; all += t[i]; cnt++; } }
+      if (at.length) { all /= cnt; gv = gauss(gv, gw, gh, 5); gn = gauss(gn, gw, gh, 5); for (z = 0; z < at.length; z += 3) { i = at[z]; var zz = (((i / w) | 0) / st | 0) * gw + ((i % w) / st | 0), dn = (gv[zz] + all * .5) / (gn[zz] + .5); t[i] += (at[z + 1] * dn - t[i]) * at[z + 2]; } } }
+    if (wt) { var b = new Float32Array(t), r = wt * .0008 * S; for (y = 1; y < h - 1; y++) for (x = 1; x < w - 1; x++) { i = y * w + x; var gx = b[i + 1] - b[i - 1], gy = b[i + w] - b[i - w]; if (gx || gy) t[i] = Math.max(0, b[i] + r * Math.sqrt(gx * gx + gy * gy)); } }
+    if (o.strokes && o.strokes.length) paintStrokes(t, R, o.strokes, w, h, gain);
+    R.info = { ring: 0, star: 0 }; return t;
+  }
+  /* 照片原色：每处附近的印泥，一份墨各吸掉多少红绿蓝。糊开了取，照片颜色层的色斑不带进来 */
+  function inkHue(m, R, crop) {
+    var w = m.w, h = m.h, d = crop.data, own = m.C || m.D, N = rawInk(m).a, a = [0, 1, 2, 3].map(function () { return new Float32Array(w * h); }), all = [0, 0, 0, 1e-6], row = new Float32Array(w * 3), x, y, c, i;
+    for (y = 0; y < h; y++) { paperRow(m.pf, w, h, y, row); for (x = 0; x < w; x++) { i = y * w + x; if (N[i] < .3 || m.gate[i] < .6) continue; var q = [0, 1, 2].map(function (c) { return Math.max(0, row[x * 3 + c] - LN[d[i * 4 + c]]); }); if (!m.dark && q[0] > (m.V[0] + .12) * (q[0] + q[1] + q[2])) continue; q.push(own[i]); for (c = 0; c < 4; c++) { a[c][i] = q[c]; all[c] += q[c]; } } }
+    var sg = Math.max(3, Math.max(w, h) / 40), f = mapper(m, R.L), st = 4, gw = Math.ceil(R.w / st), gh = Math.ceil(R.h / st), out = new Float32Array(gw * gh * 3), p = [0, 0, 0, 0, 0], eps = .002; a = a.map(function (t) { return sampler(gauss(t, w, h, sg), w, h); });
+    for (y = 0; y < gh; y++) for (x = 0; x < gw; x++) { f(x * st + 1.5, y * st + 1.5, p); var X = (p[0] + .5) / m.up - .5, Y = (p[1] + .5) / m.up - .5, k = a[3](X, Y) + eps; for (c = 0; c < 3; c++) out[(y * gw + x) * 3 + c] = (a[c](X, Y) + eps * all[c] / all[3]) / k; }
+    return { a: out, w: gw, st: st };
+  }
+  /* 墨厚 → 颜色和透明度：一种印泥，厚的地方深、薄的地方透出纸。盖在白纸上、压在黑字上都对 */
+  function inkPaint(t, w, h, d, k, hueMap) {
+    var lut = null, i, p, q, a0, a1, a2, x, y; function one(o, p, a0, a1, a2, v) { a0 = Math.exp(-a0 * v); a1 = Math.exp(-a1 * v); a2 = Math.exp(-a2 * v); var lo = Math.min(a0, a1, a2), al = 1 - lo; if (al < .002) return; o[p] = Math.round((a0 - lo) / al * 255); o[p + 1] = Math.round((a1 - lo) / al * 255); o[p + 2] = Math.round((a2 - lo) / al * 255); o[p + 3] = Math.round(al * 255); }
+    if (!hueMap) { lut = new Uint8ClampedArray(1025 * 4); for (i = 1; i <= 1024; i++) one(lut, i * 4, k[0], k[1], k[2], i / 256); for (i = 0, p = 0; i < t.length; i++, p += 4) if (t[i] > .004) { q = Math.min(1024, Math.round(t[i] * 256)) * 4; d[p] = lut[q]; d[p + 1] = lut[q + 1]; d[p + 2] = lut[q + 2]; d[p + 3] = lut[q + 3]; } return; }
+    for (y = 0, i = 0; y < h; y++) for (x = 0; x < w; x++, i++) if (t[i] > .004) { q = (((y / hueMap.st) | 0) * hueMap.w + ((x / hueMap.st) | 0)) * 3; one(d, i * 4, hueMap.a[q], hueMap.a[q + 1], hueMap.a[q + 2], Math.min(4, t[i])); }
   }
   /* 顺着笔画走向抹平：低像素放大后边会抖，沿走向取平均就顺了；横着不抹，笔画不会变粗变糊 */
   function flow(R) {
@@ -354,6 +395,13 @@
           var f2 = Math.min(hh - 1, y0 >> 1) * hw + Math.min(hw - 1, x0 >> 1), nx = F.x[f2], ny = F.y[f2], dt = nx * vx + ny * vy; if (dt < 0) { nx = -nx; ny = -ny; dt = -dt; } if (dt < .82 || F.c[f2] < .2) break; vx = nx; vy = ny; ws += wts[j]; s += val * wts[j]; } }
       var k = sstep(.25, .6, co); out[i] = d[i] * (1 - k) + s / ws * k; }
     R.sm = out; R.smAmt = amt; return out;
+  }
+  /* 圈、星、它们旁边该空着的地方。返回 (x,y)→ −1 不归它管，0–1 该有多少墨 */
+  function plan(m, R, fat) {
+    var g = m.g, L = R.L; if (L.kind === 'free' || !g.rings || !g.rings.length) return null; var w = R.w, h = R.h, f = mapper(m, L), q = [0, 0, 0, 0, 0], k = L.k, rings = g.rings, clr = g.clear !== null && g.clear !== undefined ? g.clear : rings[0][0], star = L.kind === 'round' && g.star, b = L.kind === 'oval' ? g.ratio : 1;
+    return function (x, y) { var u = (x + .5 - w / 2) / k, v = (y + .5 - h / 2) / k / b, r = Math.sqrt(u * u + v * v), a = r > clr ? 0 : -1; if (r < .48 && !star) return a;
+      if (r > rings[0][0] - .1) { var pxk = b === 1 ? k : k * r / (Math.sqrt(u * u + v * v / (b * b)) || 1); for (var z = 0; z < rings.length; z++) { var c = clamp((rings[z][2] + fat) * k - Math.abs(r - (rings[z][0] + rings[z][1]) / 2) * pxk + .5, 0, 1); if (c > a && c > 0) a = c; } }
+      if (star && r < .5 + Math.hypot(star.x, star.y)) { f(x, y, q); var ds = starDist(q[2] - star.x, q[3] - star.y, star.r, star.a, star.q) * k; if (ds > -.045 * k) a = clamp(ds + .5, 0, 1); } return a; };
   }
   function tone(m, R, o) {
     var w = R.w, h = R.h, L = R.L, n = w * h, al = new Float32Array(n), S = Math.max(w, h), lev = clamp(o.level || 0, -1, 1), wt = clamp(o.weight || 0, -1, 1), lo = .30 - lev * .14, hi = .56 - lev * .1, ln = .17 - lev * .07, sg = clamp(S / 1600 * 1.35, .5, 2.2), d = o.smooth === 0 ? gauss(R.d, w, h, sg) : smoothAlong(R, o.smooth || 1), i, x, y;
@@ -380,8 +428,8 @@
     for (var y = 0, i = 0; y < h; y++) for (var x = 0; x < w; x++, i++) { if (!m[i]) continue; var l = x && m[i - 1] ? lab[i - 1] : 0, u = y && m[i - w] ? lab[i - w] : 0; if (l && u) { l = fd(l); u = fd(u); if (l !== u) { if (l < u) par[u] = l; else par[l] = u; } lab[i] = l < u ? l : u; } else if (l || u) lab[i] = l || u; else { lab[i] = par.length; par.push(par.length); } }
     cnt = new Int32Array(par.length); for (i = 0; i < n; i++) if (lab[i]) { lab[i] = fd(lab[i]); cnt[lab[i]]++; } return { lab: lab, n: cnt }; }
   /* 涂抹：点按成品坐标（0–1，按宽）存，擦掉或补回 */
-  function paintStrokes(al, R, st, w, h) {
-    st.forEach(function (s) { var r = Math.max(1.5, s.r * w), i; s.p.forEach(function (p, j) { var a = j ? s.p[j - 1] : p, n = Math.max(1, Math.ceil(Math.hypot(p[0] - a[0], p[1] - a[1]) * w / (r * .4))); for (var k = 1; k <= n; k++) { var cx = (a[0] + (p[0] - a[0]) * k / n) * w, cy = (a[1] + (p[1] - a[1]) * k / n) * w; for (var y = Math.max(0, Math.floor(cy - r)); y <= Math.min(h - 1, cy + r); y++) for (var x = Math.max(0, Math.floor(cx - r)); x <= Math.min(w - 1, cx + r); x++) { var e = clamp(r - Math.hypot(x + .5 - cx, y + .5 - cy) + .5, 0, 1); if (!e) continue; i = y * w + x; if (s.m === 'erase') al[i] = Math.min(al[i], 1 - e); else if (s.m === 'ink') al[i] = Math.max(al[i], e); else al[i] = Math.max(al[i], e * sstep(.12, .34, R.d[i])); } } }); }); }
+  function paintStrokes(al, R, st, w, h, gain) {
+    st.forEach(function (s) { var r = Math.max(1.5, s.r * w), i; s.p.forEach(function (p, j) { var a = j ? s.p[j - 1] : p, n = Math.max(1, Math.ceil(Math.hypot(p[0] - a[0], p[1] - a[1]) * w / (r * .4))); for (var k = 1; k <= n; k++) { var cx = (a[0] + (p[0] - a[0]) * k / n) * w, cy = (a[1] + (p[1] - a[1]) * k / n) * w; for (var y = Math.max(0, Math.floor(cy - r)); y <= Math.min(h - 1, cy + r); y++) for (var x = Math.max(0, Math.floor(cx - r)); x <= Math.min(w - 1, cx + r); x++) { var e = clamp(r - Math.hypot(x + .5 - cx, y + .5 - cy) + .5, 0, 1); if (!e) continue; i = y * w + x; if (s.m === 'erase') al[i] = gain ? al[i] * (1 - e) : Math.min(al[i], 1 - e); else if (s.m === 'ink') al[i] = Math.max(al[i], e); else al[i] = Math.max(al[i], gain ? e * gain * clamp(R.d[i], 0, 1.4) * sstep(.08, .24, R.d[i]) : e * sstep(.12, .34, R.d[i])); } } }); }); }
 
   /* ───────── 六、对照图：照片原样，摆到跟成品同一个位置 ───────── */
   function before(m, R, crop, S) {
@@ -399,7 +447,7 @@
     return function (x, y) { var i = Math.min(gh - 1, (y / st) | 0) * gw + Math.min(gw - 1, (x / st) | 0), n = a[3][i], o = []; for (var c = 0; c < 3; c++) o.push(Math.round(255 * (a[c][i] + far[c][i] * .02 + 1e-6 * .4) / (n + far[3][i] * .02 + 1e-6))); return o; };
   }
 
-  var core = { find: find, measure: measure, resample: resample, tone: tone, layout: layout, before: before, inkColor: inkColor, CHROMA: CHROMA, paperField: paperField, chromaMap: chromaMap, gauss: gauss, starDist: starDist };
+  var core = { find: find, measure: measure, resample: resample, tone: tone, natural: natural, inkHue: inkHue, inkPaint: inkPaint, layout: layout, before: before, inkColor: inkColor, CHROMA: CHROMA, paperField: paperField, chromaMap: chromaMap, gauss: gauss, starDist: starDist };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
 
   /* ───────── 七、浏览器外壳 ───────── */
@@ -431,16 +479,17 @@
   async function pick(ses, box, o) {
     o = o || {}; var say = o.onStep || function () {}, L = Math.max(box.w, box.h), mg = o.exact ? L * .015 : Math.max(8, L * .12), x0 = Math.max(0, Math.floor(box.x - mg)), y0 = Math.max(0, Math.floor(box.y - mg)), x1 = Math.min(ses.W, Math.ceil(box.x + box.w + mg)), y1 = Math.min(ses.H, Math.ceil(box.y + box.h + mg)), w = x1 - x0, h = y1 - y0, sc = Math.min(1, 1700 / Math.max(w, h)), cw = Math.max(8, Math.round(w * sc)), ch = Math.max(8, Math.round(h * sc)), mode = o.mode || box.color || 'red';
     var crop = grab(ses.src, x0, y0, w, h, cw, ch), big = crop, how = 'raw', M = Math.max(cw, ch);
-    if (M <= 640 && o.sr !== false && root.SealSR) { try { say('描清笔画', .05); big = await root.SealSR.upscale(crop, function (f) { say('描清笔画', .05 + f * .75); }); how = 'net'; } catch (e) { how = 'plain'; if (root.console) console.warn('放大补清用不了，改用普通放大：' + e.message); } }
+    if (M <= 640 && o.sr !== false && root.SealSR) { try { say('放大看清', .05); big = await root.SealSR.upscale(crop, function (f) { say('放大看清', .05 + f * .75); }); how = 'net'; } catch (e) { how = 'plain'; if (root.console) console.warn('放大补清用不了，改用普通放大：' + e.message); } }
     if (how !== 'net' && M < 900) { how = 'plain'; big = plainUp(crop, clamp(Math.floor(1500 / M), 1, 4)); }
-    say('摆正、描边', .84); await nap(); var m = measure(crop, big, mode, { pick: o.dir });
+    say('摆正、抠出来', .84); await nap(); var m = measure(crop, big, mode, { pick: o.dir });
     return { m: m, crop: crop, how: how, mode: mode, box: { x: x0, y: y0, w: w, h: h }, pxPer: 1 / sc, type: m.g.type, R: {} };
   }
-  function prep(it, o, size) { var key = size + (o.straight === false ? 'n' : 'y') + (o.bridge === false ? 'n' : 'y'), R = it.R[key]; if (!R) { R = it.R[key] = resample(it.m, { size: size, straight: o.straight, bridge: o.bridge }); var ks = Object.keys(it.R); if (ks.length > 3) delete it.R[ks[0]]; } return R; }
-  /* 出一张透明底的成品。o.color：'#RRGGBB'、'src'（照片原色），缺省按印泥颜色给；o.rot：手动转角（度） */
+  function prep(it, o, size) { var key = size + (o.real ? 'r' : 'c') + (o.straight === false ? 'n' : 'y') + (o.bridge === false ? 'n' : 'y'), R = it.R[key]; if (!R) { R = it.R[key] = resample(it.m, { size: size, real: o.real, straight: o.straight, bridge: o.bridge }); var ks = Object.keys(it.R); if (ks.length > 3) delete it.R[ks[0]]; } return R; }
+  /* 出一张透明底的成品。o.real：照片原样，不带就是描清楚；o.color：'#RRGGBB'、'src'（照片原色），缺省按印泥颜色给；o.rot：手动转角（度） */
   function render(it, o, size) {
-    o = o || {}; size = size || 1600; var R = prep(it, o, size), al = tone(it.m, R, o), w = R.w, h = R.h, c = mk(w, h), t = c.getContext('2d'), im = t.createImageData(w, h), d = im.data, i, p, col = o.color || INK[it.mode] || INK.red;
-    if (col === 'src') { var f = inkColor(it.m, R, al); for (var y = 0, k = 0; y < h; y++) for (var x = 0; x < w; x++, k++) if (al[k] > 0) { var v = f(x, y); p = k * 4; d[p] = v[0]; d[p + 1] = v[1]; d[p + 2] = v[2]; d[p + 3] = Math.round(al[k] * 255); } }
+    o = o || {}; size = size || 1600; var R = prep(it, o, size), al = o.real ? natural(it.m, R, o) : tone(it.m, R, o), w = R.w, h = R.h, c = mk(w, h), t = c.getContext('2d'), im = t.createImageData(w, h), d = im.data, i, p, col = o.color || INK[it.mode] || INK.red;
+    if (o.real) inkPaint(al, w, h, d, col === 'src' ? null : rgb(col).map(function (v) { return -Math.log(Math.max(v, 5) / 255); }), col === 'src' ? inkHue(it.m, R, it.crop) : null);
+    else if (col === 'src') { var f = inkColor(it.m, R, al); for (var y = 0, k = 0; y < h; y++) for (var x = 0; x < w; x++, k++) if (al[k] > 0) { var v = f(x, y); p = k * 4; d[p] = v[0]; d[p + 1] = v[1]; d[p + 2] = v[2]; d[p + 3] = Math.round(al[k] * 255); } }
     else { var q = rgb(col); for (i = 0, p = 0; i < al.length; i++, p += 4) if (al[i] > 0) { d[p] = q[0]; d[p + 1] = q[1]; d[p + 2] = q[2]; d[p + 3] = Math.round(al[i] * 255); } }
     t.putImageData(im, 0, 0); it.info = R.info; it.size = [w, h]; return o.rot ? turn(c, o.rot, R.L.kind === 'round') : c;
   }
