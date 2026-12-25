@@ -1067,7 +1067,7 @@ function fetchWithTimeout(url, ms) {
 // ── 每日情报流：先出上次存好的那一版，再在后台取新的（1223）──
 // 后端查库偶尔要排队，页面就一直「加载中」。这页内容一天才换一次：存一份在本机，打开就有，断网也能看。
 // 取回来一样就不动；不一样、读的人还没碰过屏幕就直接换上；已经在读了就只告诉页面「有新的」，由他点。
-var DF_PAGE_KEY = 'page_render_' + id, dfShown = '', dfNewer = null;
+var DF_PAGE_KEY = 'page_render_' + id, dfShown = '', dfNewer = null, dfSettled = null;
 function dfKept() {
   if (!IS_DAILY_FEED) return null;
   try { var c = JSON.parse(localStorage.getItem(DF_PAGE_KEY) || 'null'); return c && c.html ? c : null; } catch (_) { return null; }
@@ -1123,7 +1123,11 @@ async function loadPage(attempt) {
 
   if (attempt === 0 && !dfShown) {
     var kept = dfKept();
-    if (kept) showPage(kept);
+    if (kept) {
+      showPage(kept);
+      // 存着的那一版还没装完就换新的，WebKit 偶尔把后一次丢掉：屏上是旧的，这边却以为已经换了。等它装完再换，最多等 3 秒
+      dfSettled = new Promise(function (r) { document.getElementById('render-frame').addEventListener('load', r, { once: true }); setTimeout(r, 3000); });
+    }
   }
   if (dfShown) {
     /* 存着的那一版已经在屏上，后台取，不盖住它 */
@@ -1153,6 +1157,7 @@ async function loadPage(attempt) {
     if (IS_DAILY_FEED) {
       if (data.html === dfShown) return;
       dfKeep(data);
+      await dfSettled;
       if (dfShown && pUserTouched) {        // 已经在读存着的那一版：不抢，页面上留一条「有新的」
         dfNewer = data;
         var fr = document.getElementById('render-frame');
