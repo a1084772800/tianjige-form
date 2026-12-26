@@ -29,8 +29,9 @@ const _missTracker: Map<string, number[]> = (cloud as any)._renderMissTracker ||
 ;(cloud as any)._renderMissTracker = _missTracker
 
 function _extractIp(ctx: any): string {
+  // x-real-ip 由入口覆写；cf-connecting-ip 和 x-forwarded-for 第一段是客户端自己报的，换一个就绕过限次（1028 实测，同 login/functions/sms_login.ts）
   const h = ctx.headers || {}
-  return (h['cf-connecting-ip'] || h['x-real-ip'] || (h['x-forwarded-for'] || '').split(',')[0] || '').trim() || '?'
+  return String(h['x-real-ip'] || String(h['x-forwarded-for'] || '').split(',').pop() || '').trim() || '?'
 }
 
 function _missCount(ip: string): number {
