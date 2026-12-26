@@ -9,7 +9,7 @@
 //   只算 app_source='tianjige'；user_id 以 test_ 开头的测试号剔除（剔除数另回 test 字段）；
 //   游客 / 注册＝发奖流水 points_logs add「新设备体验奖励」/「新用户奖励」（users 表没有来源字段）；
 //   AI＝points_logs deduct；近 7 天＝所问日往前 7 个自然日（含当日）有 deduct 的人；
-//   积分见底＝用过天机阁 AI、余额 <5、从没有过已付订单的人（当前快照，不随 date 回溯）；
+//   积分见底＝用过天机阁 AI、余额 <20（1226 起最便宜的一问 20 分）、从没有过已付订单的人（当前快照，不随 date 回溯）；
 //   付费＝orders status=paid，按真付款时刻落日；按商品分（byProduct，1111）看 orders.product，缺省按 points（同 pay.ts / notify.ts），
 //   三值外的归 other，各商品笔数之和＝n。
 // ⚠️ 付款时间刻度：notify 回调把支付平台回传的北京时间字符串当 UTC 存进 paid_at（1028 实测 59/59 笔 paid_at−created_at＝8 小时＋12 秒～25 分），
@@ -24,7 +24,7 @@ const TOKEN_SHA256 = 'c68de257fc5f011539904227ffd68ed69533c09df03ee4bf22005fa89c
 const D = 86400000
 const SHIFT = 8 * 3600000
 const SRC = 'tianjige'
-const LOW = 5
+const LOW = 20   // 最便宜的一问（天机对话）20 分，1226 一口价
 const PRODUCTS = ['points', 'report2027', 'member_month']
 const isTest = (u: any) => typeof u === 'string' && u.startsWith('test_')
 const notTest = { $not: /^test_/ }
@@ -129,6 +129,9 @@ export default async function (ctx: FunctionContext) {
     for (const r of rows) if ((r.points || 0) < LOW && !payers.has(String(r._id))) { if (r.is_guest) guest++; else reg++ }
     return { reg, guest }
   })
+
+  // 注册时查邀请人出错、网页答应了「稍后补给你们俩」的（sms_login.ts 记在 pending_referral）：补发后清掉这一格
+  await run('oweReferral', async () => ({ n: await U.countDocuments({ pending_referral: { $exists: true } }) }))
 
   await run('last', async () => {
     const d = await L.find({ type: 'deduct', app_source: SRC, user_id: notTest, created_at: { $lt: e } }).sort({ created_at: -1 }).limit(1).project({ _id: 0, created_at: 1 }).toArray()
