@@ -1176,8 +1176,7 @@ async function loadPage(attempt) {
     }
     if (dfShown) return;                    // 屏上有上次存的那一版，别用报错盖住它
     // 取不到多半是我们后端在忙，别让人去查自己的手机（1227 一位客户就这样被带偏）
-    showError(navigator.onLine === false ? '没连上网，连上后点这里再打开' : '没取到内容，多半是我们这头在忙。点这里再试一次', '😵');
-    var eb = document.getElementById('error'); eb.style.cursor = 'pointer'; eb.onclick = function () { location.reload(); };
+    showError(navigator.onLine === false ? '没连上网，连上后再点一次' : '没取到内容，多半是我们这头在忙', '😵');
   }
 }
 
