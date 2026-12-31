@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>想法台</title>
 <!-- 想法台 app 壳（1017）。数据包由本机 idea_console.py render 发到 Laf（ideadata-… id），这里客户端渲染；
-     推荐卡上直接点 做/不做/放着（decision-answer，令牌来自批准群链接或配对后的 status）；离线用 sw.js 缓存的上一份。 -->
+     推荐卡上直接点 做/不做/放着（decision-answer，令牌来自批准群链接或配对后的 status）；离线用 sw.js 缓存的上一份。
+     1231：数据包上了锁（先压后锁，AES-GCM，钥匙＝同一把令牌）——本文件在公开仓库里，包的编号谁都看得到。第一栏「总表」由 zong_board.py 出。 -->
 <link rel="manifest" href="idea.webmanifest">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -16,8 +17,8 @@
 <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#111318" media="(prefers-color-scheme: dark)">
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--line:#e4e6ea;--fg:#1d1f23;--muted:#6b7280;--soft:#eef1f5;--acc:#1d4f9c;--ok:#1f7a3f;--okbg:#eafaf0;--warn:#8a6a00;--warnbg:#fff7d6;--fix:#a4541a;--fixbg:#fff1e6;--ext:#1d4f9c;--extbg:#e8f1ff;--new:#1f7a3f;--newbg:#eafaf0;--no:#666;--nobg:#f0f0f0;--shadow:0 1px 2px rgba(0,0,0,.04)}
-@media (prefers-color-scheme: dark){:root{--bg:#111318;--card:#1b1e26;--line:#2a2f3a;--fg:#e7e9ee;--muted:#9aa3b2;--soft:#262b36;--acc:#8fb4ff;--ok:#7bd49a;--okbg:#17301f;--warn:#e5c45a;--warnbg:#33290c;--fix:#f0a56e;--fixbg:#3a2415;--ext:#8fb4ff;--extbg:#1b2a44;--new:#7bd49a;--newbg:#17301f;--no:#aab;--nobg:#262b36;--shadow:none}}
+:root{--bg:#f6f7f9;--card:#fff;--line:#e4e6ea;--fg:#1d1f23;--muted:#6b7280;--soft:#eef1f5;--acc:#1d4f9c;--ok:#1f7a3f;--okbg:#eafaf0;--warn:#8a6a00;--warnbg:#fff7d6;--fix:#a4541a;--fixbg:#fff1e6;--ext:#1d4f9c;--extbg:#e8f1ff;--new:#1f7a3f;--newbg:#eafaf0;--no:#666;--nobg:#f0f0f0;--bad:#c0322b;--shadow:0 1px 2px rgba(0,0,0,.04)}
+@media (prefers-color-scheme: dark){:root{--bg:#111318;--card:#1b1e26;--line:#2a2f3a;--fg:#e7e9ee;--muted:#9aa3b2;--soft:#262b36;--acc:#8fb4ff;--ok:#7bd49a;--okbg:#17301f;--warn:#e5c45a;--warnbg:#33290c;--fix:#f0a56e;--fixbg:#3a2415;--ext:#8fb4ff;--extbg:#1b2a44;--new:#7bd49a;--newbg:#17301f;--no:#aab;--nobg:#262b36;--bad:#ff8a80;--shadow:none}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,"PingFang SC","Helvetica Neue",sans-serif}
 body{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
@@ -69,6 +70,14 @@ section{display:none}section[data-active]{display:block}
 .code{font-size:30px;font-weight:700;letter-spacing:5px;color:var(--acc);margin:6px 0}
 .ptr{height:0;overflow:hidden;text-align:center;color:var(--muted);font-size:13px;transition:height .15s}
 .sig .kv{grid-template-columns:92px 1fr}
+.sum{display:flex;gap:16px;flex-wrap:wrap;padding:2px 4px 0;font-size:13px;color:var(--muted)}.sum b{color:var(--fg);font-size:17px;margin-right:3px;font-variant-numeric:tabular-nums}
+.lamp{flex:0 0 10px;width:10px;height:10px;border-radius:50%;margin-top:7px;background:#b5bbc5}.lamp.l绿{background:var(--ok)}.lamp.l黄{background:#d9a514}.lamp.l红{background:var(--bad)}
+.zb{margin:16px 4px 0;font-size:13px;color:var(--muted);font-weight:600}
+.zc{padding:4px 14px}.z{display:flex;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}.z:last-child{border-bottom:0}
+.z .w{flex:1 1 auto;min-width:0}.z .h{font-weight:600;line-height:1.5}.z .num{margin-top:2px;font-size:15px}
+.zc{word-break:normal;overflow-wrap:anywhere;line-break:auto}.z .say{margin-top:4px;font-size:14px;color:var(--muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.z .say.open{-webkit-line-clamp:unset}.z .st{font-size:13px;color:var(--muted);margin-top:4px}
+.ask{padding:12px 0;border-bottom:1px solid var(--line);display:flex;gap:10px}.ask:last-of-type{border-bottom:0}.ask .d{flex:0 0 46px;font-size:12px;color:var(--muted);padding-top:3px;font-variant-numeric:tabular-nums}
+.go{display:block;width:100%;text-align:left;border:0;font:inherit;font-size:15px;color:var(--acc);background:transparent;padding:12px 0}
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
@@ -78,7 +87,8 @@ section{display:none}section[data-active]{display:block}
     <button class="ib" id="pushbtn" title="推送"><span class="dot" id="pushdot"></span><span id="pushlbl">推送</span></button>
     <button class="ib" id="refresh" title="刷新" aria-label="刷新">↻</button></div>
   <nav role="tablist">
-    <button role="tab" data-tab="reco" aria-selected="true">推荐 <span class="n zero" id="n-reco">0</span></button>
+    <button role="tab" data-tab="zong" aria-selected="true">总表</button>
+    <button role="tab" data-tab="reco">推荐 <span class="n zero" id="n-reco">0</span></button>
     <button role="tab" data-tab="gap">缝隙 <span class="n zero" id="n-gap">0</span></button>
     <button role="tab" data-tab="idea">想法账 <span class="n zero" id="n-idea">0</span></button>
     <button role="tab" data-tab="sig">信号</button>
@@ -87,7 +97,8 @@ section{display:none}section[data-active]{display:block}
 <div class="ptr" id="ptr">下拉刷新</div>
 <main>
   <div class="banner" id="banner"></div>
-  <section id="tab-reco" data-active><div class="card"><div class="sk" style="width:40%"></div><div class="sk"></div><div class="sk" style="width:80%"></div></div></section>
+  <section id="tab-zong" data-active><div class="card"><div class="sk" style="width:40%"></div><div class="sk"></div><div class="sk" style="width:80%"></div></div></section>
+  <section id="tab-reco"></section>
   <section id="tab-gap"></section>
   <section id="tab-idea"><input class="search" id="q" type="search" placeholder="搜你说过的话…" autocomplete="off"><div class="small muted" style="margin:6px 2px 0">每条你说过的话一行：收到 → 系统首答 → 落成改动 → 效果。带 ~ 的落成是同时段改动、没点名引用，当疑似看。点一条展开全文。</div><div id="idea-list"></div></section>
   <section id="tab-sig"></section>
@@ -102,7 +113,7 @@ section{display:none}section[data-active]{display:block}
   var $ = function (s) { return document.querySelector(s); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
   var ls = { get: function (k) { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } }, set: function (k, v) { try { localStorage.setItem(k, v); } catch (_) {} }, del: function (k) { try { localStorage.removeItem(k); } catch (_) {} } };
-  var data = null, live = {}, tab = 'reco', loadedAt = 0, offline = false, hlReco = '';
+  var data = null, live = {}, tab = 'zong', loadedAt = 0, offline = false, hlReco = '';
 
   // ── 令牌：链接 #token= / ?t= → 本地；配对成功后 status 取回 ──
   var m = /[#&?]token=([^&]+)/.exec(location.hash) || /[?&]t=([^&]+)/.exec(location.search);
@@ -122,12 +133,13 @@ section{display:none}section[data-active]{display:block}
       var r = await fetch(LAF + '/get_render?id=' + DATA_ID, { cache: 'no-store' });
       var j = await r.json();
       if (!j.success) throw new Error(j.error || '数据读取失败');
-      data = JSON.parse(j.html); loadedAt = Date.now(); offline = false;
+      data = await unseal(j.html); loadedAt = Date.now(); offline = false;
       ls.set('idea_data_cache', j.html);
       $('#banner').style.display = 'none';
     } catch (e) {
+      if (e && e.locked) { locked(e.locked); return; }
       var c = ls.get('idea_data_cache');
-      if (c && !data) { try { data = JSON.parse(c); } catch (_) {} }
+      if (c && !data) { try { data = await unseal(c); } catch (_) {} }
       offline = true;
       var b = $('#banner'); b.style.display = 'block';
       b.textContent = data ? ('没连上服务器，显示的是 ' + (data.generated_at || '上次') + ' 的数据。') : ('读不到数据：' + (e && e.message ? e.message : e));
@@ -136,6 +148,21 @@ section{display:none}section[data-active]{display:block}
     if (token()) await loadLive();
     render();
     if (manual && !offline) toast('已刷新');
+  }
+  async function unseal(txt) {   // 包＝先压后锁；没锁的老包原样认
+    var o = JSON.parse(txt); if (!o.ct) return o;
+    var tk = token(), er = function (why) { var x = new Error(why); x.locked = why; return x; };
+    if (!tk) throw er('none');
+    var enc = new TextEncoder(), raw = await crypto.subtle.digest('SHA-256', enc.encode('idea-pack|' + tk));
+    var key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']), buf;
+    try { buf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToU8(o.iv) }, key, b64ToU8(o.ct)); } catch (_) { throw er('bad'); }
+    return JSON.parse(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+  }
+  function locked(why) {
+    if (why === 'bad') { ls.del('idea_push_token'); }
+    $('#meta').textContent = '锁着';
+    $('#tab-' + tab).innerHTML = '<div class="empty">这一页上了锁。<br><span class="small">手机桌面的「想法台」开着推送的，几秒后自己打开。<br>从别处进来的，在微信「楚然群-批准群」点最近那条想法台的链接，点一次就记住了。</span></div>';
+    if (why === 'bad') pushInit();
   }
   async function loadLive() {   // 决策卡的实时状态（owner 刚点的、别处点的）
     try {
@@ -155,8 +182,32 @@ section{display:none}section[data-active]{display:block}
     $('#meta').textContent = (offline ? '离线 · ' : '') + '更新 ' + rel(data.generated_ts);
     setN('#n-reco', pend.length); setN('#n-gap', gaps.filter(function (g) { return g.status === 'open'; }).length); setN('#n-idea', ideas.length);
     try { if ('setAppBadge' in navigator) { pend.length ? navigator.setAppBadge(pend.length) : navigator.clearAppBadge(); } } catch (_) {}
-    renderReco(recos, pend); renderGap(gaps); renderIdea(ideas); renderSig(data.signals || {});
+    renderZong(data.zong, pend.length); renderReco(recos, pend); renderGap(gaps); renderIdea(ideas); renderSig(data.signals || {});
     if (hlReco) { showTab('reco'); var el = document.getElementById('reco-' + hlReco); if (el) { el.classList.add('hl'); el.scrollIntoView({ block: 'center' }); } hlReco = ''; }
+  }
+  var openAsks = false;
+  function hm3(ts) { var d = new Date(ts * 1000); return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hm2(ts); }
+  function renderZong(z, cards) {
+    var el = $('#tab-zong');
+    if (!z || z.error) { el.innerHTML = '<div class="empty">总表这会儿出不来。<br><span class="small">' + esc((z && z.error) || '数据包里没有这一栏') + '</span></div>'; return; }
+    var rows = z.rows || [], asks = z.asks || [], n = function (l) { return rows.filter(function (r) { return r.lamp === l; }).length; };
+    var h = '<div class="sum"><span><b>' + n('绿') + '</b>有进账、有人用</span><span><b>' + n('黄') + '</b>在做</span><span><b>' + n('红') + '</b>要管</span><span><b>' + n('灰') + '</b>没动静</span></div>';
+    var ask = '', show = openAsks ? asks : asks.slice(0, 4);
+    if (cards) ask += '<button class="go" data-goto="reco">想法台还有 ' + cards + ' 张卡等你点 ›</button>';
+    show.forEach(function (a) { ask += '<div class="ask"><div class="d">' + (a.days ? a.days + ' 天' : '今天') + '</div><div>' + esc(a.q) + '</div></div>'; });
+    if (asks.length > show.length) ask += '<button class="go" data-asks>更早的还有 ' + (asks.length - show.length) + ' 件 ›</button>';
+    if (ask) h += '<div class="zb">等你 ' + (asks.length + cards) + ' 件</div><div class="card zc">' + ask + '</div>';
+    var line = function (r) {
+      return '<div class="z"><span class="lamp l' + esc(r.lamp) + '"></span><div class="w"><div class="h">' + esc(r.name) + '</div>' + (r.num ? '<div class="num">' + esc(r.num) + '</div>' : '')
+        + (r.say ? '<div class="say">' + hm3(r.say.ts) + ' 报过你：' + esc(r.say.text) + '</div>' : '')
+        + (r.next ? '<div class="st">下一步 ' + hm3(r.next.ts) + (r.next.text ? '　' + esc(r.next.text) : '') + '</div>' : '') + '</div></div>';
+    };
+    rows.map(function (r) { return r.box; }).filter(function (b, i, a) { return a.indexOf(b) === i; }).forEach(function (b) {
+      h += '<div class="zb">' + esc(b) + '</div><div class="card zc">' + rows.filter(function (r) { return r.box === b; }).map(line).join('') + '</div>';
+    });
+    h += '<div class="zb">机器和技能</div><div class="card zc">' + (z.sys || []).map(line).join('') + '</div>';
+    h += '<div class="small muted" style="padding:2px 4px 8px">数是 ' + hm3(z.at) + ' 现取的，半小时一换。「报过你」是最近一次在群里报给你的原话，点一下看全。' + ((z.errs || []).length ? '<br>没读到：' + esc(z.errs.join('；')) : '') + '</div>';
+    el.innerHTML = h;
   }
   function setN(sel, n) { var el = $(sel); el.textContent = n; el.classList.toggle('zero', !n); }
   function effStatus(r) {   // 数据包状态 + 卡的实时状态 + 本地刚点的，取最新
@@ -237,9 +288,12 @@ section{display:none}section[data-active]{display:block}
   }
 
   // ── 交互 ──
-  function showTab(t) { tab = t; document.querySelectorAll('nav [role=tab]').forEach(function (b) { b.setAttribute('aria-selected', b.dataset.tab === t ? 'true' : 'false'); }); document.querySelectorAll('main section').forEach(function (s) { if (s.id === 'tab-' + t) s.setAttribute('data-active', ''); else s.removeAttribute('data-active'); }); ls.set('idea_tab', t); window.scrollTo(0, 0); }
+  function showTab(t) { tab = t; document.querySelectorAll('nav [role=tab]').forEach(function (b) { b.setAttribute('aria-selected', b.dataset.tab === t ? 'true' : 'false'); }); document.querySelectorAll('main section').forEach(function (s) { if (s.id === 'tab-' + t) s.setAttribute('data-active', ''); else s.removeAttribute('data-active'); }); window.scrollTo(0, 0); }
   document.querySelector('nav').addEventListener('click', function (e) { var b = e.target.closest('[role=tab]'); if (b) showTab(b.dataset.tab); });
   document.querySelector('main').addEventListener('click', function (e) {
+    var gt = e.target.closest('[data-goto]'); if (gt) { showTab(gt.dataset.goto); return; }
+    if (e.target.closest('[data-asks]')) { openAsks = true; render(); return; }
+    var sy = e.target.closest('.say'); if (sy) { sy.classList.toggle('open'); return; }
     var more = e.target.closest('[data-more]'); if (more) { openMore[more.dataset.more] = true; render(); return; }
     var act = e.target.closest('.acts[data-rid] button'); if (act) { return decideTap(act); }
     var it = e.target.closest('[data-toggle]'); if (it && !e.target.closest('input')) { it.classList.toggle('open'); }
@@ -302,7 +356,7 @@ section{display:none}section[data-active]{display:block}
   async function pollStatus(sub) {   // 配对后把令牌取回来（iOS 桌面 app 拿不到链接里的）
     try {
       var j = await (await fetch(LAF + '/push-subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'status', endpoint: sub.endpoint, auth: (sub.toJSON().keys || {}).auth }) })).json();
-      if (j.status === 'active') { ls.set('idea_push_state', 'active'); pushState = 'active'; pushUI('active', '推送开'); if (j.token) { ls.set('idea_push_token', j.token); await loadLive(); render(); } }
+      if (j.status === 'active') { ls.set('idea_push_state', 'active'); pushState = 'active'; pushUI('active', '推送开'); if (j.token) { ls.set('idea_push_token', j.token); await load(false); } }
       else if (j.status === 'pending') { setTimeout(function () { pollStatus(sub); }, 8000); }
     } catch (_) { setTimeout(function () { pollStatus(sub); }, 15000); }
   }
@@ -316,7 +370,7 @@ section{display:none}section[data-active]{display:block}
       var headers = { 'Content-Type': 'application/json' }; if (token()) headers['X-Answer-Token'] = token();
       var j = await (await fetch(LAF + '/push-subscribe', { method: 'POST', headers: headers, body: JSON.stringify({ subscription: sub.toJSON(), ua: navigator.userAgent, label: 'idea' }) })).json();
       if (j.error) throw new Error(j.error);
-      if (j.status === 'active') { ls.set('idea_push_state', 'active'); if (j.token) ls.set('idea_push_token', j.token); pushState = 'active'; pushUI('active', '推送开'); $('#sheet').classList.remove('show'); toast('推送已开启'); await loadLive(); render(); }
+      if (j.status === 'active') { ls.set('idea_push_state', 'active'); if (j.token) ls.set('idea_push_token', j.token); pushState = 'active'; pushUI('active', '推送开'); $('#sheet').classList.remove('show'); toast('推送已开启'); await load(false); }
       else { ls.set('idea_push_state', 'pending:' + j.code); pushState = 'pending'; pushUI('pending', '待配对'); openSheet('差一步：配对', '<div class="code">' + esc(j.code) + '</div><p>在微信里 @龙虾owner 发一句：<b>推送码 ' + esc(j.code) + '</b></p><p class="small muted">批了之后这台设备开始收推送，第一条是测试通知；同时这里就能直接点 做 / 不做 / 放着。</p>'); pollStatus(sub); }
     } catch (e) { openSheet('开启失败', '<p>' + esc(e && e.message ? e.message : e) + '</p>'); }
   }
@@ -345,8 +399,7 @@ section{display:none}section[data-active]{display:block}
   function measure() { document.documentElement.style.setProperty('--hh', document.querySelector('header').offsetHeight + 'px'); }
   window.addEventListener('resize', measure); measure();
   // ── 启动 ──
-  var savedTab = ls.get('idea_tab'); if (savedTab && !hlReco) showTab(savedTab);
-  load(false); pushInit();
+  load(false); pushInit();      // 1231 起每次打开都落在总表，不再停在上回那一栏
 })();
 </script>
 </body>

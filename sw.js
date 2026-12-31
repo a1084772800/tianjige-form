@@ -1,6 +1,6 @@
 /* 想法台 service worker（1017 v3）：收推送弹通知 + 角标、点通知开页面、缓存壳与上一份数据包（离线能开）。
    scope 是 /tianjige-form/（render.html 也在里面）：fetch 只接管下面点名的几个地址，其余一律不 respondWith，对别的页面零影响。 */
-var VERSION = 'idea-v3';
+var VERSION = 'idea-v4';
 var SHELL = ['./idea.html', './idea.webmanifest', './assets/idea/icon-192.png', './assets/idea/icon-512.png', './assets/idea/apple-touch-icon.png'];
 var DATA_HOST = 'v609a76lof.sealoshzh.site';
 var DATA_PATH = '/get_render';
@@ -10,7 +10,11 @@ self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(SHELL).catch(function () {}); }).then(function () { return self.skipWaiting(); }));
 });
 self.addEventListener('activate', function (e) {
-  e.waitUntil(caches.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== VERSION; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); }));
+  e.waitUntil(caches.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== VERSION; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); })
+    // 1231：手机上那份旧壳读不懂上了锁的数据包，换版时把开着的想法台重载一次（只碰 idea.html，别的页不动）
+    .then(function () { return self.clients.matchAll({ type: 'window' }); }).then(function (cs) {
+      cs.forEach(function (c) { if (c.url.indexOf('/idea.html') > 0 && c.navigate) c.navigate(c.url).catch(function () {}); });
+    }));
 });
 
 function isShell(url) { return url.origin === self.location.origin && SHELL.some(function (p) { return url.pathname.endsWith(p.slice(1)); }); }
