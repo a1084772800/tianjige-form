@@ -1,6 +1,6 @@
 /* 想法台 service worker（1017 v3）：收推送弹通知 + 角标、点通知开页面、缓存壳与上一份数据包（离线能开）。
    scope 是 /tianjige-form/（render.html 也在里面）：fetch 只接管下面点名的几个地址，其余一律不 respondWith，对别的页面零影响。 */
-var VERSION = 'idea-v4';
+var VERSION = 'idea-v5';
 var SHELL = ['./idea.html', './idea.webmanifest', './assets/idea/icon-192.png', './assets/idea/icon-512.png', './assets/idea/apple-touch-icon.png'];
 var DATA_HOST = 'v609a76lof.sealoshzh.site';
 var DATA_PATH = '/get_render';
