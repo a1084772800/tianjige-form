@@ -62,7 +62,10 @@ function _hasSaveToken(ctx: any): boolean {
 }
 
 export default async function (ctx: FunctionContext) {
-  const { id } = ctx.query || {}
+  // 0102 全系统审查：网址写成 get_render?id[$ne]=x，这里收到的是一个对象，原样进 where 就成了库的查询条件——
+  // 不用知道编号，也能把别人的页面一张张翻出来。只认一个字符串，别的当没给。
+  const raw = (ctx.query || {}).id
+  const id = typeof raw === 'string' ? raw : ''
 
   if (!id) {
     return { error: 'missing render id' }
