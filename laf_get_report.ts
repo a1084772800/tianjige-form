@@ -78,7 +78,8 @@ function _hasSaveToken(ctx: any): boolean {
 export default async function (ctx: FunctionContext) {
   const { id } = ctx.query || {}
 
-  if (!id) {
+  // 只收字符串：写成 ?id[$ne]=x 会变成一条查库条件，不知道编号也能翻出别人的报告（0102）
+  if (typeof id !== 'string' || !id) {
     return { error: 'missing report id' }
   }
 
